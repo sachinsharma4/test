@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>CircuiTikZ with @rod2ik/tikzjax</title>
+  <!-- Load Computer Modern fonts for labels -->
+  <link href="https://cdn.jsdelivr.net/npm/@rod2ik/tikzjax@1.6.0/dist/fonts.min.css" rel="stylesheet">
+  <!-- Load TikZJax (automatically resolves worker & assets from its script URL) -->
+  <script src="https://cdn.jsdelivr.net/npm/@rod2ik/tikzjax@1.6.0/dist/tikzjax.min.js" defer></script>
+</head>
+<body>
+
+  <!-- Option 1: Using <script type="text/tikz"> with data-tex-packages -->
+  <script type="text/tikz" data-tex-packages='{"circuitikz":""}'>
+    \begin{circuitikz}[american]
+      \draw (0,0) to[V, v=$V_s$] (0,2)
+                  to[R, l=$R_1$] (3,2)
+                  to[C, l=$C_1$] (3,0) -- (0,0);
+    \end{circuitikz}
+  </script>
+
+  <!-- Option 2: Using a <pre class="tikz"> block (no \begin{document} needed) -->
+  <pre class="tikz" data-tex-packages="circuitikz">
+    \begin{circuitikz}[european]
+      \draw (0,0) node[ground]{} to[V, l=$V_{in}$] (0,2)
+                  to[R, l=$R$] (2.5,2)
+                  to[L, l=$L$] (2.5,0) node[ground]{};
+    \end{circuitikz}
+  </pre>
+
+</body>
+</html>
