@@ -1,32 +1,1681 @@
 <!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Live TikZ to SVG Studio</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- JSZip for Batch ZIP Archive Export -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            app: '#09090b',
+            surface: '#18181b',
+            elevated: '#27272a',
+            border: '#27272a',
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      background-color: #09090b;
+      color: #f4f4f5;
+      height: 100dvh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #27272a;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #3f3f46;
+    }
+
+    /* Centered SVG stage scaling without clipping */
+    #parent-svg-scale-wrap {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin: auto;
+      transition: transform 0.15s ease-out;
+      transform-origin: center center;
+    }
+
+    #parent-svg-scale-wrap svg {
+      max-width: 100%;
+      height: auto;
+      display: block;
+      margin: auto;
+    }
+
+    .saved-thumb-box svg {
+      width: 100%;
+      height: 100%;
+      max-width: 100%;
+      max-height: 100%;
+      display: block;
+      margin: auto;
+    }
+  </style>
+</head>
+<body class="font-sans antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
+
+  <!-- Hidden Sandboxed Compilation Iframe -->
+  <iframe id="compiler-iframe" title="rod2ik TikZJax Compiler Sandbox" class="hidden w-0 h-0 border-0" aria-hidden="true"></iframe>
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed top-16 right-4 left-4 sm:left-auto sm:w-80 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Slide-out Templates Drawer Backdrop -->
+  <div id="drawer-backdrop" class="fixed inset-0 bg-black/70 backdrop-blur-xs z-40 opacity-0 pointer-events-none transition-opacity duration-200"></div>
+
+  <!-- Slide-out Templates Drawer -->
+  <aside id="templates-drawer" aria-label="TikZ Templates Drawer" class="fixed top-0 left-0 bottom-0 w-80 max-w-[86vw] bg-surface border-r border-border z-50 -translate-x-full transition-transform duration-200 ease-out flex flex-col shadow-2xl">
+    <!-- Drawer Header -->
+    <div class="h-14 px-4 border-b border-border flex items-center justify-between shrink-0">
+      <div class="flex items-center gap-2 font-semibold text-sm text-zinc-100">
+        <i data-lucide="sparkles" class="w-4 h-4 text-emerald-400"></i>
+        <span>TikZ Templates</span>
+      </div>
+      <div class="flex items-center gap-1">
+        <button id="select-all-templates-btn" class="text-xs px-2 py-1 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-elevated transition-colors">
+          Select All
+        </button>
+        <button id="close-drawer-btn" aria-label="Close templates drawer" class="p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-elevated transition-colors">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- Drawer List -->
+    <div id="templates-list" class="flex-1 overflow-y-auto p-3 space-y-2">
+      <!-- Populated dynamically via JS -->
+    </div>
+
+    <!-- Drawer Batch Action Bar -->
+    <div id="drawer-batch-bar" class="p-3 border-t border-border bg-app/90 shrink-0 hidden">
+      <div class="flex items-center justify-between text-xs text-zinc-400 mb-2">
+        <span id="drawer-selected-count">0 templates selected</span>
+        <button id="clear-template-selection-btn" class="text-zinc-400 hover:text-zinc-200 underline">Clear</button>
+      </div>
+      <button id="batch-export-templates-btn" class="w-full py-2.5 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors shadow-lg shadow-blue-950/40">
+        <i data-lucide="package-check" class="w-4 h-4"></i>
+        <span>Batch Compile & Export</span>
+      </button>
+    </div>
+  </aside>
+
+  <!-- Save Diagram Modal -->
+  <div id="save-modal" class="fixed inset-0 bg-black/75 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+    <div class="bg-surface border border-border rounded-xl w-full max-w-md p-5 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-base font-semibold flex items-center gap-2">
+          <i data-lucide="database" class="w-4 h-4 text-emerald-400"></i>
+          <span>Save to IndexedDB Library</span>
+        </h2>
+        <button id="close-save-modal-btn" class="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-elevated">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="space-y-3">
+        <div>
+          <label for="diagram-title-input" class="block text-xs font-medium text-zinc-400 mb-1.5">Diagram Title</label>
+          <input id="diagram-title-input" type="text" placeholder="e.g., Unit Circle & Coordinate Axes" class="w-full px-3 py-2.5 rounded-lg bg-app border border-border focus:border-blue-500 focus:outline-none text-sm text-zinc-100" />
+        </div>
+        <div class="flex items-center justify-between text-xs text-zinc-400 bg-app/70 px-3 py-2 rounded-lg border border-border/60">
+          <span>SVG Compilation Status:</span>
+          <span id="save-modal-svg-status" class="font-medium text-emerald-400">Ready</span>
+        </div>
+      </div>
+      <div class="flex items-center justify-end gap-2 pt-2">
+        <button id="cancel-save-btn" class="px-4 py-2 rounded-lg text-xs font-medium text-zinc-300 hover:bg-elevated transition-colors">
+          Cancel
+        </button>
+        <button id="confirm-save-btn" class="px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1.5 transition-colors">
+          <i data-lucide="check" class="w-4 h-4"></i>
+          <span>Save Diagram</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Batch Export Configuration & Progress Modal -->
+  <div id="batch-modal" class="fixed inset-0 bg-black/75 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+    <div class="bg-surface border border-border rounded-xl w-full max-w-md p-5 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-base font-semibold flex items-center gap-2">
+          <i data-lucide="layers" class="w-4 h-4 text-blue-400"></i>
+          <span id="batch-modal-title">Batch Export</span>
+        </h2>
+        <button id="close-batch-modal-btn" class="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-elevated">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <p id="batch-modal-summary" class="text-xs text-zinc-400 leading-relaxed">
+        Exporting selected items as clean standalone SVG files.
+      </p>
+
+      <!-- Export Options -->
+      <div id="batch-options-box" class="space-y-2.5 bg-app p-3 rounded-lg border border-border">
+        <label class="flex items-center gap-2.5 text-xs text-zinc-200 cursor-pointer">
+          <input id="batch-include-tex" type="checkbox" class="rounded border-zinc-600 bg-surface text-blue-500 focus:ring-0 w-4 h-4" checked />
+          <span>Include original <code class="text-emerald-400">.tex</code> source files</span>
+        </label>
+        <label id="batch-save-to-db-row" class="flex items-center gap-2.5 text-xs text-zinc-200 cursor-pointer">
+          <input id="batch-save-to-db" type="checkbox" class="rounded border-zinc-600 bg-surface text-emerald-500 focus:ring-0 w-4 h-4" checked />
+          <span>Also store compiled outputs in IndexedDB Library</span>
+        </label>
+      </div>
+
+      <!-- Live Compilation Progress Bar -->
+      <div id="batch-progress-area" class="hidden space-y-2">
+        <div class="flex items-center justify-between text-xs">
+          <span id="batch-progress-label" class="text-zinc-300 font-medium truncate pr-2">Compiling...</span>
+          <span id="batch-progress-percent" class="text-emerald-400 font-mono shrink-0">0%</span>
+        </div>
+        <div class="w-full h-2 bg-app rounded-full overflow-hidden border border-border">
+          <div id="batch-progress-bar" class="h-full bg-emerald-500 transition-all duration-200 w-0"></div>
+        </div>
+      </div>
+
+      <!-- Action Buttons -->
+      <div id="batch-actions-footer" class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+        <button id="export-dir-picker-btn" class="px-3 py-2.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center gap-1.5 transition-colors">
+          <i data-lucide="folder-output" class="w-4 h-4"></i>
+          <span>Save to Folder (FS API)</span>
+        </button>
+        <button id="export-zip-btn" class="px-3 py-2.5 rounded-lg text-xs font-semibold bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center gap-1.5 transition-colors">
+          <i data-lucide="file-archive" class="w-4 h-4"></i>
+          <span>Download .ZIP Bundle</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Top App Header -->
+  <header class="h-14 bg-surface border-b border-border px-3 sm:px-4 flex items-center justify-between shrink-0 z-20">
+    <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+      <button id="open-drawer-btn" aria-label="Open templates drawer" class="p-2 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-elevated transition-colors">
+        <i data-lucide="menu" class="w-5 h-5"></i>
+      </button>
+      <div class="flex items-center gap-2 min-w-0">
+        <div class="w-7 h-7 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
+          <i data-lucide="shapes" class="w-4 h-4 text-emerald-400"></i>
+        </div>
+        <div class="truncate">
+          <h1 class="text-sm font-semibold tracking-tight text-zinc-100 truncate">TikZ Studio</h1>
+          <p id="active-doc-indicator" class="text-[11px] text-zinc-400 truncate hidden sm:block">Unit Circle & Axes • rod2ik/TikZJax</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Header Quick Actions -->
+    <div class="flex items-center gap-1.5 sm:gap-2">
+      <button id="open-save-modal-btn" title="Save to IndexedDB" class="p-2 sm:px-3 sm:py-1.5 rounded-lg bg-elevated hover:bg-zinc-700 text-zinc-200 text-xs font-medium flex items-center gap-1.5 transition-colors">
+        <i data-lucide="bookmark-plus" class="w-4 h-4 text-emerald-400"></i>
+        <span class="hidden sm:inline">Save</span>
+      </button>
+
+      <button id="single-export-svg-btn" title="Export SVG File (File System API)" class="p-2 sm:px-3 sm:py-1.5 rounded-lg bg-elevated hover:bg-zinc-700 text-zinc-200 text-xs font-medium flex items-center gap-1.5 transition-colors">
+        <i data-lucide="download" class="w-4 h-4 text-blue-400"></i>
+        <span class="hidden sm:inline">Export SVG</span>
+      </button>
+
+      <button id="render-btn" class="px-3 py-1.5 sm:px-4 sm:py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors shadow-md shadow-emerald-950/50">
+        <i data-lucide="play" class="w-3.5 h-3.5 fill-current"></i>
+        <span>Render</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace (Mobile Tabbed Panels / Desktop 3-Column Split) -->
+  <main class="flex-1 overflow-hidden flex flex-col md:flex-row md:p-3 md:gap-3 relative">
+
+    <!-- PANEL 1: TikZ Code Editor -->
+    <section id="panel-editor" class="view-panel flex flex-col h-full w-full md:flex-1 p-3 md:p-0 gap-2 min-h-0">
+      <div class="flex items-center justify-between px-1 shrink-0">
+        <div class="flex items-center gap-2 text-xs font-medium text-zinc-400">
+          <i data-lucide="code-2" class="w-4 h-4 text-blue-400"></i>
+          <span>TikZ & Packages</span>
+        </div>
+        <div class="flex items-center gap-1">
+          <button id="export-tex-btn" title="Save .tex file" class="px-2 py-1 rounded-md text-xs text-zinc-400 hover:text-zinc-100 hover:bg-elevated flex items-center gap-1 transition-colors">
+            <i data-lucide="file-code" class="w-3.5 h-3.5"></i>
+            <span>.TEX</span>
+          </button>
+          <button id="clear-editor-btn" title="Clear editor" class="px-2 py-1 rounded-md text-xs text-zinc-400 hover:text-rose-400 hover:bg-elevated flex items-center gap-1 transition-colors">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            <span>Clear</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Quick Package Insertion Chips -->
+      <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5 px-0.5 shrink-0" aria-label="Insert LaTeX Packages">
+        <span class="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold shrink-0">+Pkg:</span>
+        <button type="button" data-pkg="circuitikz" class="pkg-chip px-2 py-0.5 rounded-md bg-surface hover:bg-elevated border border-border text-[11px] font-mono text-zinc-300 shrink-0 transition-colors">circuitikz</button>
+        <button type="button" data-pkg="pgfplots" class="pkg-chip px-2 py-0.5 rounded-md bg-surface hover:bg-elevated border border-border text-[11px] font-mono text-zinc-300 shrink-0 transition-colors">pgfplots</button>
+        <button type="button" data-pkg="chemfig" class="pkg-chip px-2 py-0.5 rounded-md bg-surface hover:bg-elevated border border-border text-[11px] font-mono text-zinc-300 shrink-0 transition-colors">chemfig</button>
+        <button type="button" data-pkg="tikz-cd" class="pkg-chip px-2 py-0.5 rounded-md bg-surface hover:bg-elevated border border-border text-[11px] font-mono text-zinc-300 shrink-0 transition-colors">tikz-cd</button>
+        <button type="button" data-pkg="tkz-tab" class="pkg-chip px-2 py-0.5 rounded-md bg-surface hover:bg-elevated border border-border text-[11px] font-mono text-zinc-300 shrink-0 transition-colors">tkz-tab</button>
+        <button type="button" data-pkg="amsmath" class="pkg-chip px-2 py-0.5 rounded-md bg-surface hover:bg-elevated border border-border text-[11px] font-mono text-zinc-300 shrink-0 transition-colors">amsmath</button>
+        <button type="button" data-pkg="tikz-3dplot" class="pkg-chip px-2 py-0.5 rounded-md bg-surface hover:bg-elevated border border-border text-[11px] font-mono text-zinc-300 shrink-0 transition-colors">tikz-3dplot</button>
+      </div>
+
+      <textarea id="tikz-input" spellcheck="false" placeholder="Enter \usepackage{...} and \begin{tikzpicture} ... \end{tikzpicture} code here..." class="flex-1 w-full bg-surface text-zinc-100 border border-border focus:border-blue-500 focus:outline-none rounded-xl p-3.5 font-mono text-[13px] sm:text-sm leading-relaxed resize-none shadow-inner">\begin{tikzpicture}
+  \draw[thick, fill=blue!15] (0,0) circle (1.2cm);
+  \draw[->, thick] (-1.8,0) -- (1.8,0) node[right] {$x$};
+  \draw[->, thick] (0,-1.8) -- (0,1.8) node[above] {$y$};
+  \filldraw[blue] (0.85,0.85) circle (2pt) node[above right] {$P(\cos\theta,\sin\theta)$};
+  \draw[dashed, blue] (0,0) -- (0.85,0.85);
+\end{tikzpicture}</textarea>
+    </section>
+
+    <!-- PANEL 2: Parent-Extracted Live SVG Preview & Markup -->
+    <section id="panel-preview" class="view-panel hidden md:flex flex-col h-full w-full md:flex-1 p-3 md:p-0 gap-2 overflow-hidden min-h-0">
+      <div class="flex items-center justify-between px-1 shrink-0">
+        <div class="flex items-center gap-2 text-xs font-medium text-zinc-400">
+          <i data-lucide="eye" class="w-4 h-4 text-emerald-400"></i>
+          <span>Extracted SVG Output</span>
+          <span id="compile-badge" class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30">
+            Compiling...
+          </span>
+        </div>
+
+        <!-- Zoom Controls -->
+        <div class="flex items-center gap-1 bg-surface border border-border rounded-lg p-0.5">
+          <button id="zoom-out-btn" title="Zoom out" class="p-1 rounded hover:bg-elevated text-zinc-400 hover:text-zinc-100">
+            <i data-lucide="zoom-out" class="w-3.5 h-3.5"></i>
+          </button>
+          <span id="zoom-level-label" class="text-[11px] font-mono text-zinc-300 px-1.5">100%</span>
+          <button id="zoom-in-btn" title="Zoom in" class="p-1 rounded hover:bg-elevated text-zinc-400 hover:text-zinc-100">
+            <i data-lucide="zoom-in" class="w-3.5 h-3.5"></i>
+          </button>
+          <button id="zoom-reset-btn" title="Reset zoom" class="p-1 rounded hover:bg-elevated text-zinc-400 hover:text-zinc-100">
+            <i data-lucide="maximize-2" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Parent Live SVG Canvas (overflow-auto with centered inner wrapper) -->
+      <div class="flex-1 bg-slate-50 border border-border rounded-xl relative overflow-auto p-6 min-h-[200px]">
+        <div id="parent-svg-stage" class="min-w-full min-h-full flex items-center justify-center">
+          <div id="parent-svg-scale-wrap">
+            <div class="flex flex-col items-center gap-2 text-zinc-400">
+              <i data-lucide="loader-2" class="w-6 h-6 animate-spin text-emerald-600"></i>
+              <span class="text-xs font-medium text-zinc-600">Compiling TikZ via rod2ik/TikZJax...</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Extracted SVG Markup Drawer/Box -->
+      <div class="bg-surface border border-border rounded-xl p-2.5 flex flex-col gap-2 shrink-0">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+            <i data-lucide="file-code-2" class="w-3.5 h-3.5 text-emerald-400"></i>
+            Standalone SVG Markup
+          </span>
+          <div class="flex items-center gap-1.5">
+            <button id="copy-svg-btn" disabled class="px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-500 disabled:bg-elevated disabled:text-zinc-500 text-white text-xs font-medium flex items-center gap-1 transition-colors">
+              <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+              <span>Copy SVG</span>
+            </button>
+          </div>
+        </div>
+        <textarea id="svg-markup-output" readonly placeholder="Compiled <svg> code will appear here..." class="w-full h-24 bg-app text-emerald-400 border border-border rounded-lg p-2.5 font-mono text-[11px] leading-normal resize-none focus:outline-none"></textarea>
+      </div>
+    </section>
+
+    <!-- PANEL 3: IndexedDB Saved Library & Batch Export -->
+    <section id="panel-saved" class="view-panel hidden md:flex flex-col h-full w-full md:w-80 lg:w-96 shrink-0 p-3 md:p-0 gap-2 overflow-hidden min-h-0">
+      <div class="flex items-center justify-between px-1 shrink-0">
+        <div class="flex items-center gap-2 text-xs font-medium text-zinc-400">
+          <i data-lucide="database" class="w-4 h-4 text-purple-400"></i>
+          <span>Saved Library</span>
+          <span id="saved-count-badge" class="px-1.5 py-0.5 bg-elevated text-zinc-300 rounded text-[11px] font-mono">0</span>
+        </div>
+        <button id="select-all-saved-btn" class="text-xs text-zinc-400 hover:text-zinc-100 px-2 py-0.5 rounded hover:bg-elevated transition-colors">
+          Select All
+        </button>
+      </div>
+
+      <!-- Saved Items Scroll List -->
+      <div id="saved-diagrams-list" class="flex-1 bg-surface border border-border rounded-xl p-2.5 overflow-y-auto space-y-2">
+        <!-- Populated dynamically from IndexedDB -->
+      </div>
+
+      <!-- Batch Export Bar for Saved Items -->
+      <div id="saved-batch-bar" class="bg-surface border border-border rounded-xl p-2.5 shrink-0 hidden">
+        <div class="flex items-center justify-between text-xs text-zinc-400 mb-2">
+          <span id="saved-selected-count" class="font-medium text-zinc-200">0 selected</span>
+          <div class="flex items-center gap-2">
+            <button id="batch-delete-saved-btn" class="text-rose-400 hover:text-rose-300 text-xs flex items-center gap-1">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+              <span>Delete</span>
+            </button>
+            <button id="clear-saved-selection-btn" class="text-zinc-400 hover:text-zinc-200 text-xs underline">Clear</button>
+          </div>
+        </div>
+        <button id="batch-export-saved-btn" class="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors">
+          <i data-lucide="folder-down" class="w-4 h-4"></i>
+          <span>Batch Export Selected</span>
+        </button>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Mobile Bottom Navigation Bar (< 768px) - Templates button removed -->
+  <nav aria-label="Mobile Navigation" class="md:hidden h-16 bg-surface border-t border-border grid grid-cols-3 shrink-0 z-20 pb-[env(safe-area-inset-bottom)]">
+    <button data-tab="panel-editor" class="mobile-nav-btn active flex flex-col items-center justify-center gap-1 text-emerald-400 transition-colors">
+      <i data-lucide="code-2" class="w-5 h-5"></i>
+      <span class="text-[11px] font-medium">Editor</span>
+    </button>
+    <button data-tab="panel-preview" class="mobile-nav-btn flex flex-col items-center justify-center gap-1 text-zinc-400 hover:text-zinc-200 transition-colors relative">
+      <i data-lucide="image" class="w-5 h-5"></i>
+      <span class="text-[11px] font-medium">Preview</span>
+      <span id="mobile-preview-dot" class="hidden absolute top-2.5 right-8 w-2 h-2 rounded-full bg-emerald-400"></span>
+    </button>
+    <button data-tab="panel-saved" class="mobile-nav-btn flex flex-col items-center justify-center gap-1 text-zinc-400 hover:text-zinc-200 transition-colors relative">
+      <i data-lucide="database" class="w-5 h-5"></i>
+      <span class="text-[11px] font-medium">Saved</span>
+      <span id="mobile-saved-pill" class="hidden absolute top-2 right-7 px-1 min-w-[16px] h-4 rounded-full bg-purple-600 text-white text-[10px] font-bold flex items-center justify-center">0</span>
+    </button>
+  </nav>
+
+  <script>
+    /**
+     * ============================================================================
+     * 1. BUILT-IN TIKZ TEMPLATES CATALOG (INCLUDING PACKAGE EXAMPLES)
+     * ============================================================================
+     */
+    const TIKZ_TEMPLATES = [
+      {
+        id: 'tpl-unit-circle',
+        title: 'Unit Circle & Axes',
+        category: 'Geometry',
+        icon: 'compass',
+        color: 'text-sky-400',
+        code: `\\begin{tikzpicture}
+  \\draw[thick, fill=blue!15] (0,0) circle (1.2cm);
+  \\draw[->, thick] (-1.8,0) -- (1.8,0) node[right] {$x$};
+  \\draw[->, thick] (0,-1.8) -- (0,1.8) node[above] {$y$};
+  \\filldraw[blue] (0.85,0.85) circle (2pt) node[above right] {$P(\\cos\\theta,\\sin\\theta)$};
+  \\draw[dashed, blue] (0,0) -- (0.85,0.85);
+\\end{tikzpicture}`
+      },
+      {
+        id: 'tpl-circuitikz',
+        title: 'RC Circuit (circuitikz)',
+        category: 'Electronics',
+        icon: 'cpu',
+        color: 'text-amber-400',
+        code: `\\usepackage{circuitikz}
+\\begin{document}
+\\begin{circuitikz}[scale=1]
+  \\draw (0,0) to[battery1, l=$V_s$] (0,2.2)
+              to[R, l=$R_1$] (2.6,2.2)
+              to[C, l=$C_1$] (2.6,0) -- (0,0);
+\\end{circuitikz}
+\\end{document}`
+      },
+      {
+        id: 'tpl-pgfplots',
+        title: 'Function Plot (pgfplots)',
+        category: 'Plots',
+        icon: 'line-chart',
+        color: 'text-emerald-400',
+        code: `\\usepackage{pgfplots}
+\\pgfplotsset{compat=1.18}
+\\begin{document}
+\\begin{tikzpicture}
+  \\begin{axis}[
+    xlabel={$x$},
+    ylabel={$f(x)$},
+    axis lines=middle,
+    grid=both
+  ]
+    \\addplot[blue, thick, domain=-3:3, samples=60] {x^2 - 1};
+  \\end{axis}
+\\end{tikzpicture}
+\\end{document}`
+      },
+      {
+        id: 'tpl-chemfig',
+        title: 'Benzene Ring (chemfig)',
+        category: 'Chemistry',
+        icon: 'atom',
+        color: 'text-pink-400',
+        code: `\\usepackage{chemfig}
+\\begin{document}
+\\chemfig{*6(-=-=-=)}
+\\end{document}`
+      },
+      {
+        id: 'tpl-tikz-cd',
+        title: 'Commutative Square (tikz-cd)',
+        category: 'Algebra',
+        icon: 'git-fork',
+        color: 'text-purple-400',
+        code: `\\usepackage{tikz-cd}
+\\begin{document}
+\\begin{tikzcd}
+  A \\arrow[r, "f"] \\arrow[d, "g"'] & B \\arrow[d, "h"] \\\\
+  C \\arrow[r, "k"'] & D
+\\end{tikzcd}
+\\end{document}`
+      },
+      {
+        id: 'tpl-neural-perceptron',
+        title: 'Perceptron Node Graph',
+        category: 'ML / AI',
+        icon: 'network',
+        color: 'text-cyan-400',
+        code: `\\begin{tikzpicture}[scale=1.1]
+  \\node[draw, circle, fill=blue!15] (x1) at (0, 1.2) {$x_1$};
+  \\node[draw, circle, fill=blue!15] (x2) at (0, 0) {$x_2$};
+  \\node[draw, circle, fill=blue!15] (x3) at (0, -1.2) {$x_3$};
+  \\node[draw, circle, fill=green!20, minimum size=1cm] (sum) at (2.5, 0) {$\\Sigma$};
+  \\node[draw, rounded corners, fill=orange!20] (act) at (4.5, 0) {$\\sigma(z)$};
+  \\draw[->, thick] (x1) -- node[above] {$w_1$} (sum);
+  \\draw[->, thick] (x2) -- node[above] {$w_2$} (sum);
+  \\draw[->, thick] (x3) -- node[below] {$w_3$} (sum);
+  \\draw[->, thick] (sum) -- (act);
+\\end{tikzpicture}`
+      }
+    ];
+
+    /**
+     * ============================================================================
+     * 2. INDEXEDDB WRAPPER (TikZStudioDB)
+     * ============================================================================
+     */
+    class TikZStudioDB {
+      constructor(dbName = 'TikZStudioDB', version = 1) {
+        this.dbName = dbName;
+        this.version = version;
+        this.storeName = 'diagrams';
+        this.db = null;
+      }
+
+      async open() {
+        if (this.db) return this.db;
+        return new Promise((resolve, reject) => {
+          const request = indexedDB.open(this.dbName, this.version);
+          request.onupgradeneeded = (event) => {
+            const db = event.target.result;
+            if (!db.objectStoreNames.contains(this.storeName)) {
+              const store = db.createObjectStore(this.storeName, { keyPath: 'id' });
+              store.createIndex('updatedAt', 'updatedAt', { unique: false });
+            }
+          };
+          request.onsuccess = (event) => {
+            this.db = event.target.result;
+            resolve(this.db);
+          };
+          request.onerror = (event) => reject(event.target.error);
+        });
+      }
+
+      async saveDiagram(record) {
+        const db = await this.open();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(this.storeName, 'readwrite');
+          const store = tx.objectStore(this.storeName);
+          const now = Date.now();
+          const item = {
+            id: record.id || `diag-${now}-${Math.random().toString(36).slice(2, 7)}`,
+            title: record.title || 'Untitled Diagram',
+            tikzCode: record.tikzCode || '',
+            svgMarkup: record.svgMarkup || '',
+            createdAt: record.createdAt || now,
+            updatedAt: now
+          };
+          const req = store.put(item);
+          req.onsuccess = () => resolve(item);
+          req.onerror = () => reject(req.error);
+        });
+      }
+
+      async getAllDiagrams() {
+        const db = await this.open();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(this.storeName, 'readonly');
+          const store = tx.objectStore(this.storeName);
+          const req = store.getAll();
+          req.onsuccess = () => {
+            const items = req.result || [];
+            items.sort((a, b) => b.updatedAt - a.updatedAt);
+            resolve(items);
+          };
+          req.onerror = () => reject(req.error);
+        });
+      }
+
+      async deleteDiagram(id) {
+        const db = await this.open();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(this.storeName, 'readwrite');
+          const store = tx.objectStore(this.storeName);
+          const req = store.delete(id);
+          req.onsuccess = () => resolve();
+          req.onerror = () => reject(req.error);
+        });
+      }
+    }
+
+    const studioDB = new TikZStudioDB();
+
+    /**
+     * ============================================================================
+     * 3. APPLICATION STATE & DOM REFERENCES
+     * ============================================================================
+     */
+    const state = {
+      currentDocId: null,
+      currentTitle: 'Unit Circle & Axes',
+      latestSvgMarkup: '',
+      zoomLevel: 1,
+      savedDiagrams: [],
+      selectedTemplateIds: new Set(),
+      selectedSavedIds: new Set(),
+      batchMode: null,
+      isBatchRunning: false,
+      activeCompileJob: null
+    };
+
+    const dom = {
+      compilerIframe: document.getElementById('compiler-iframe'),
+      tikzInput: document.getElementById('tikz-input'),
+      renderBtn: document.getElementById('render-btn'),
+      clearEditorBtn: document.getElementById('clear-editor-btn'),
+      exportTexBtn: document.getElementById('export-tex-btn'),
+      parentSvgStage: document.getElementById('parent-svg-stage'),
+      parentSvgScaleWrap: document.getElementById('parent-svg-scale-wrap'),
+      svgMarkupOutput: document.getElementById('svg-markup-output'),
+      copySvgBtn: document.getElementById('copy-svg-btn'),
+      compileBadge: document.getElementById('compile-badge'),
+      activeDocIndicator: document.getElementById('active-doc-indicator'),
+
+      // Zoom
+      zoomInBtn: document.getElementById('zoom-in-btn'),
+      zoomOutBtn: document.getElementById('zoom-out-btn'),
+      zoomResetBtn: document.getElementById('zoom-reset-btn'),
+      zoomLevelLabel: document.getElementById('zoom-level-label'),
+
+      // Drawer
+      drawerBackdrop: document.getElementById('drawer-backdrop'),
+      templatesDrawer: document.getElementById('templates-drawer'),
+      openDrawerBtn: document.getElementById('open-drawer-btn'),
+      closeDrawerBtn: document.getElementById('close-drawer-btn'),
+      templatesList: document.getElementById('templates-list'),
+      selectAllTemplatesBtn: document.getElementById('select-all-templates-btn'),
+      drawerBatchBar: document.getElementById('drawer-batch-bar'),
+      drawerSelectedCount: document.getElementById('drawer-selected-count'),
+      clearTemplateSelectionBtn: document.getElementById('clear-template-selection-btn'),
+      batchExportTemplatesBtn: document.getElementById('batch-export-templates-btn'),
+
+      // Saved Library
+      savedDiagramsList: document.getElementById('saved-diagrams-list'),
+      savedCountBadge: document.getElementById('saved-count-badge'),
+      mobileSavedPill: document.getElementById('mobile-saved-pill'),
+      selectAllSavedBtn: document.getElementById('select-all-saved-btn'),
+      savedBatchBar: document.getElementById('saved-batch-bar'),
+      savedSelectedCount: document.getElementById('saved-selected-count'),
+      clearSavedSelectionBtn: document.getElementById('clear-saved-selection-btn'),
+      batchDeleteSavedBtn: document.getElementById('batch-delete-saved-btn'),
+      batchExportSavedBtn: document.getElementById('batch-export-saved-btn'),
+
+      // Save Modal
+      saveModal: document.getElementById('save-modal'),
+      openSaveModalBtn: document.getElementById('open-save-modal-btn'),
+      closeSaveModalBtn: document.getElementById('close-save-modal-btn'),
+      cancelSaveBtn: document.getElementById('cancel-save-btn'),
+      confirmSaveBtn: document.getElementById('confirm-save-btn'),
+      diagramTitleInput: document.getElementById('diagram-title-input'),
+      saveModalSvgStatus: document.getElementById('save-modal-svg-status'),
+
+      // Single Export
+      singleExportSvgBtn: document.getElementById('single-export-svg-btn'),
+
+      // Batch Modal
+      batchModal: document.getElementById('batch-modal'),
+      closeBatchModalBtn: document.getElementById('close-batch-modal-btn'),
+      batchModalTitle: document.getElementById('batch-modal-title'),
+      batchModalSummary: document.getElementById('batch-modal-summary'),
+      batchIncludeTex: document.getElementById('batch-include-tex'),
+      batchSaveToDbRow: document.getElementById('batch-save-to-db-row'),
+      batchSaveToDb: document.getElementById('batch-save-to-db'),
+      batchProgressArea: document.getElementById('batch-progress-area'),
+      batchProgressLabel: document.getElementById('batch-progress-label'),
+      batchProgressPercent: document.getElementById('batch-progress-percent'),
+      batchProgressBar: document.getElementById('batch-progress-bar'),
+      batchActionsFooter: document.getElementById('batch-actions-footer'),
+      exportDirPickerBtn: document.getElementById('export-dir-picker-btn'),
+      exportZipBtn: document.getElementById('export-zip-btn'),
+
+      // Mobile Navigation
+      mobileNavBtns: document.querySelectorAll('.mobile-nav-btn'),
+      viewPanels: document.querySelectorAll('.view-panel'),
+      mobilePreviewDot: document.getElementById('mobile-preview-dot'),
+      toastContainer: document.getElementById('toast-container')
+    };
+
+    /**
+     * ============================================================================
+     * 4. UI & SVG NORMALIZATION HELPERS
+     * ============================================================================
+     */
+    function showToast(message, type = 'info') {
+      const colors = {
+        success: 'bg-zinc-900 border-emerald-500/50 text-emerald-300',
+        error: 'bg-zinc-900 border-rose-500/50 text-rose-300',
+        info: 'bg-zinc-900 border-blue-500/50 text-blue-300'
+      };
+      const icons = {
+        success: 'check-circle-2',
+        error: 'alert-circle',
+        info: 'info'
+      };
+      const toast = document.createElement('div');
+      toast.className = `pointer-events-auto flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl border shadow-xl text-xs font-medium transition-all duration-200 ${colors[type] || colors.info}`;
+      toast.innerHTML = `<i data-lucide="${icons[type] || icons.info}" class="w-4 h-4 shrink-0"></i><span class="leading-snug">${message}</span>`;
+      dom.toastContainer.appendChild(toast);
+      lucide.createIcons({ nodes: [toast] });
+
+      setTimeout(() => {
+        toast.classList.add('opacity-0', '-translate-y-1');
+        setTimeout(() => toast.remove(), 220);
+      }, 3200);
+    }
+
+    function slugifyFilename(name) {
+      return (name || 'tikz-diagram')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'tikz-diagram';
+    }
+
+    function copyTextToClipboard(text) {
+      const temp = document.createElement('textarea');
+      temp.value = text;
+      temp.style.position = 'fixed';
+      temp.style.opacity = '0';
+      document.body.appendChild(temp);
+      temp.select();
+      try {
+        document.execCommand('copy');
+        showToast('SVG markup copied to clipboard!', 'success');
+      } catch (err) {
+        showToast('Unable to copy to clipboard.', 'error');
+      } finally {
+        document.body.removeChild(temp);
+      }
+    }
+
+    function parseNumericLength(val) {
+      if (!val) return null;
+      const match = String(val).trim().match(/^(-?\d*\.?\d+)(px|pt|mm|cm|in|em|rem)?$/i);
+      if (!match) return null;
+      const num = parseFloat(match[1]);
+      if (!Number.isFinite(num) || num <= 0) return null;
+      const unit = (match[2] || 'px').toLowerCase();
+      const factors = { px: 1, pt: 1.3333, mm: 3.7795, cm: 37.795, in: 96, em: 16, rem: 16 };
+      return num * (factors[unit] || 1);
+    }
+
+    /**
+     * Produces a safe, aspect-ratio-preserving SVG node for the Saved Library box
+     */
+    function createSafeSvgThumbnail(svgMarkup) {
+      if (!svgMarkup) return null;
+      try {
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(svgMarkup, 'image/svg+xml');
+        const svg = doc.documentElement;
+        if (!svg || svg.nodeName.toLowerCase() !== 'svg' || doc.querySelector('parsererror')) {
+          return null;
+        }
+
+        // Remove unsafe elements/attributes
+        svg.querySelectorAll('script').forEach((el) => el.remove());
+        svg.querySelectorAll('*').forEach((el) => {
+          Array.from(el.attributes).forEach((attr) => {
+            if (attr.name.toLowerCase().startsWith('on')) {
+              el.removeAttribute(attr.name);
+            }
+          });
+        });
+
+        // Ensure viewBox exists so thumbnails scale cleanly inside small boxes
+        if (!svg.getAttribute('viewBox')) {
+          const w = parseNumericLength(svg.getAttribute('width'));
+          const h = parseNumericLength(svg.getAttribute('height'));
+          if (w && h) {
+            svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+          }
+        }
+
+        svg.removeAttribute('width');
+        svg.removeAttribute('height');
+        svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+        svg.style.width = '100%';
+        svg.style.height = '100%';
+        svg.style.maxWidth = '100%';
+        svg.style.maxHeight = '100%';
+
+        return svg;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    /**
+     * Normalizes TikZ / LaTeX source so packages (\usepackage, \usetikzlibrary,
+     * \pgfplotsset) and custom environments (tikzpicture, circuitikz, tikzcd, chemfig)
+     * compile cleanly inside @rod2ik/tikzjax.
+     */
+    function prepareTikzSourceForRod2ik(rawCode) {
+      const trimmed = rawCode.trim();
+      const hasBeginDoc = /\\begin\{document\}/i.test(trimmed);
+      const hasEndDoc = /\\end\{document\}/i.test(trimmed);
+
+      if (hasBeginDoc && hasEndDoc) {
+        return trimmed;
+      }
+
+      const lines = trimmed.split('\n');
+      const preambleLines = [];
+      const bodyLines = [];
+
+      for (const line of lines) {
+        const s = line.trim();
+        if (
+          s.startsWith('\\usepackage') ||
+          s.startsWith('\\usetikzlibrary') ||
+          s.startsWith('\\pgfplotsset') ||
+          s.startsWith('\\tikzset') ||
+          s.startsWith('\\newcommand') ||
+          s.startsWith('\\renewcommand') ||
+          s.startsWith('\\DeclareMathOperator')
+        ) {
+          preambleLines.push(line);
+        } else {
+          bodyLines.push(line);
+        }
+      }
+
+      const bodyText = bodyLines.join('\n').trim();
+      if (preambleLines.length > 0) {
+        return `${preambleLines.join('\n')}\n\\begin{document}\n${bodyText}\n\\end{document}`;
+      }
+
+      return bodyText;
+    }
+
+    /**
+     * ============================================================================
+     * 5. ROD2IK/TIKZJAX SANDBOX COMPILATION & POSTMESSAGE EXTRACTION
+     * ============================================================================
+     */
+    function buildSandboxSrcdoc(tikzCode, jobId) {
+      const normalized = prepareTikzSourceForRod2ik(tikzCode);
+      const safeTikz = normalized.replace(/<\/script>/gi, '<\\/script>');
+      return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>CircuiTikZ with @rod2ik/tikzjax</title>
-  <!-- Load Computer Modern fonts for labels -->
-  <link href="https://cdn.jsdelivr.net/npm/@rod2ik/tikzjax@1.6.0/dist/fonts.min.css" rel="stylesheet">
-  <!-- Load TikZJax (automatically resolves worker & assets from its script URL) -->
-  <script src="https://cdn.jsdelivr.net/npm/@rod2ik/tikzjax@1.6.0/dist/tikzjax.min.js" defer></script>
+  <link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/@rod2ik/tikzjax@1.6.0/dist/fonts.min.css" />
+  <script defer src="https://cdn.jsdelivr.net/npm/@rod2ik/tikzjax@1.6.0/dist/tikzjax.min.js"><\/script>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 16px;
+      min-height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: transparent;
+    }
+    #tikz-root {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #tikz-root > svg {
+      display: block;
+      margin: auto;
+    }
+  </style>
 </head>
 <body>
+  <div id="tikz-root">
+    <script type="text/tikz">
+${safeTikz}
+    <\/script>
+  </div>
+  <script>
+    const root = document.getElementById('tikz-root');
+    const emitSvgIfReady = () => {
+      const svg = root.querySelector('svg');
+      if (svg) {
+        if (!svg.hasAttribute('xmlns')) {
+          svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        }
+        window.parent.postMessage({
+          type: 'TIKZ_SVG_READY',
+          jobId: ${JSON.stringify(jobId)},
+          svg: svg.outerHTML
+        }, '*');
+        return true;
+      }
+      return false;
+    };
 
-  <!-- Option 1: Using <script type="text/tikz"> with data-tex-packages -->
-  <script type="text/tikz" data-tex-packages='{"circuitikz":""}'>
-    \begin{circuitikz}[american]
-      \draw (0,0) to[V, v=$V_s$] (0,2)
-                  to[R, l=$R_1$] (3,2)
-                  to[C, l=$C_1$] (3,0) -- (0,0);
-    \end{circuitikz}
+    if (!emitSvgIfReady()) {
+      const observer = new MutationObserver(() => {
+        if (emitSvgIfReady()) {
+          observer.disconnect();
+        }
+      });
+      observer.observe(root, { childList: true, subtree: true });
+    }
+  <\/script>
+</body>
+</html>`;
+    }
+
+    window.addEventListener('message', (event) => {
+      if (event.data?.type !== 'TIKZ_SVG_READY') return;
+      const { jobId, svg } = event.data;
+
+      if (state.activeCompileJob && state.activeCompileJob.jobId === jobId) {
+        clearTimeout(state.activeCompileJob.timer);
+        const resolve = state.activeCompileJob.resolve;
+        state.activeCompileJob = null;
+        resolve(svg);
+        return;
+      }
+
+      if (jobId === 'interactive') {
+        applyCompiledSvgToParent(svg);
+      }
+    });
+
+    function applyCompiledSvgToParent(svgMarkup) {
+      state.latestSvgMarkup = svgMarkup;
+      dom.svgMarkupOutput.value = svgMarkup;
+      dom.copySvgBtn.disabled = false;
+
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(svgMarkup, 'image/svg+xml');
+      const svgEl = doc.documentElement;
+
+      if (svgEl && svgEl.nodeName.toLowerCase() === 'svg') {
+        svgEl.style.display = 'block';
+        svgEl.style.margin = 'auto';
+        dom.parentSvgScaleWrap.replaceChildren(svgEl);
+        applyZoomTransform();
+      }
+
+      dom.compileBadge.textContent = 'Compiled SVG';
+      dom.compileBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30';
+      dom.mobilePreviewDot.classList.remove('hidden');
+    }
+
+    function compileInteractiveDiagram() {
+      const code = dom.tikzInput.value.trim();
+      if (!code) {
+        showToast('Enter TikZ code before rendering.', 'error');
+        return;
+      }
+
+      dom.compileBadge.textContent = 'Compiling...';
+      dom.compileBadge.className = 'px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30';
+      dom.copySvgBtn.disabled = true;
+
+      dom.parentSvgScaleWrap.style.transform = 'scale(1)';
+      dom.parentSvgScaleWrap.innerHTML = `
+        <div class="flex flex-col items-center gap-2 text-zinc-500">
+          <i data-lucide="loader-2" class="w-6 h-6 animate-spin text-emerald-600"></i>
+          <span class="text-xs font-medium">Compiling via rod2ik/TikZJax...</span>
+        </div>`;
+      lucide.createIcons({ nodes: [dom.parentSvgScaleWrap] });
+
+      dom.compilerIframe.srcdoc = buildSandboxSrcdoc(code, 'interactive');
+    }
+
+    function compileTikzInBackground(tikzCode, timeoutMs = 18000) {
+      return new Promise((resolve, reject) => {
+        const jobId = `batch-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const timer = setTimeout(() => {
+          if (state.activeCompileJob?.jobId === jobId) {
+            state.activeCompileJob = null;
+          }
+          reject(new Error('TikZ compilation timed out'));
+        }, timeoutMs);
+
+        state.activeCompileJob = { jobId, resolve, reject, timer };
+        dom.compilerIframe.srcdoc = buildSandboxSrcdoc(tikzCode, jobId);
+      });
+    }
+
+    /**
+     * ============================================================================
+     * 6. PACKAGE INSERTION CHIPS & ZOOM CONTROLS
+     * ============================================================================
+     */
+    document.querySelectorAll('.pkg-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pkg = btn.getAttribute('data-pkg');
+        if (!pkg) return;
+        const pkgLine = `\\usepackage{${pkg}}`;
+        const current = dom.tikzInput.value;
+
+        if (current.includes(pkgLine)) {
+          showToast(`${pkgLine} is already included.`, 'info');
+          return;
+        }
+
+        if (/\\begin\{document\}/i.test(current)) {
+          dom.tikzInput.value = current.replace(/\\begin\{document\}/i, `${pkgLine}\n\\begin{document}`);
+        } else {
+          dom.tikzInput.value = `${pkgLine}\n${current}`;
+        }
+        showToast(`Added ${pkgLine}`, 'success');
+      });
+    });
+
+    function applyZoomTransform() {
+      dom.parentSvgScaleWrap.style.transform = `scale(${state.zoomLevel})`;
+      dom.zoomLevelLabel.textContent = `${Math.round(state.zoomLevel * 100)}%`;
+    }
+
+    dom.zoomInBtn.addEventListener('click', () => {
+      state.zoomLevel = Math.min(3, +(state.zoomLevel + 0.25).toFixed(2));
+      applyZoomTransform();
+    });
+
+    dom.zoomOutBtn.addEventListener('click', () => {
+      state.zoomLevel = Math.max(0.5, +(state.zoomLevel - 0.25).toFixed(2));
+      applyZoomTransform();
+    });
+
+    dom.zoomResetBtn.addEventListener('click', () => {
+      state.zoomLevel = 1;
+      applyZoomTransform();
+    });
+
+    /**
+     * ============================================================================
+     * 7. FILE SYSTEM ACCESS API & DOWNLOAD FALLBACKS
+     * ============================================================================
+     */
+    function triggerBlobDownload(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    }
+
+    async function saveSingleFileWithPicker(content, suggestedName, mimeType, extension, description) {
+      const blob = new Blob([content], { type: mimeType });
+
+      if (typeof window.showSaveFilePicker === 'function') {
+        try {
+          const handle = await window.showSaveFilePicker({
+            suggestedName,
+            types: [{
+              description,
+              accept: { [mimeType]: [extension] }
+            }]
+          });
+          const writable = await handle.createWritable();
+          await writable.write(blob);
+          await writable.close();
+          showToast(`Saved ${handle.name}`, 'success');
+          return;
+        } catch (err) {
+          if (err.name === 'AbortError') return;
+        }
+      }
+
+      triggerBlobDownload(blob, suggestedName);
+      showToast(`Downloaded ${suggestedName}`, 'success');
+    }
+
+    dom.singleExportSvgBtn.addEventListener('click', () => {
+      if (!state.latestSvgMarkup) {
+        showToast('Render a diagram first before exporting SVG.', 'error');
+        return;
+      }
+      const filename = `${slugifyFilename(state.currentTitle)}.svg`;
+      saveSingleFileWithPicker(state.latestSvgMarkup, filename, 'image/svg+xml', '.svg', 'SVG Vector Image');
+    });
+
+    dom.exportTexBtn.addEventListener('click', () => {
+      const code = dom.tikzInput.value.trim();
+      if (!code) {
+        showToast('Editor is empty.', 'error');
+        return;
+      }
+      const filename = `${slugifyFilename(state.currentTitle)}.tex`;
+      saveSingleFileWithPicker(code, filename, 'application/x-tex', '.tex', 'LaTeX TikZ Source');
+    });
+
+    /**
+     * ============================================================================
+     * 8. TEMPLATES SLIDE-OUT DRAWER & MULTI-SELECT
+     * ============================================================================
+     */
+    function toggleDrawer(open) {
+      dom.templatesDrawer.classList.toggle('-translate-x-full', !open);
+      dom.drawerBackdrop.classList.toggle('opacity-0', !open);
+      dom.drawerBackdrop.classList.toggle('pointer-events-none', !open);
+    }
+
+    dom.openDrawerBtn.addEventListener('click', () => toggleDrawer(true));
+    dom.closeDrawerBtn.addEventListener('click', () => toggleDrawer(false));
+    dom.drawerBackdrop.addEventListener('click', () => toggleDrawer(false));
+
+    function renderTemplatesDrawer() {
+      dom.templatesList.innerHTML = '';
+
+      TIKZ_TEMPLATES.forEach((tpl) => {
+        const isChecked = state.selectedTemplateIds.has(tpl.id);
+        const card = document.createElement('div');
+        card.className = `group flex items-center gap-2.5 p-2.5 rounded-xl border transition-colors ${
+          isChecked
+            ? 'bg-blue-950/30 border-blue-500/60'
+            : 'bg-app border-border hover:border-zinc-700'
+        }`;
+
+        card.innerHTML = `
+          <input type="checkbox" data-tpl-check="${tpl.id}" ${isChecked ? 'checked' : ''} aria-label="Select ${tpl.title}" class="w-4 h-4 rounded border-zinc-600 bg-surface text-blue-500 focus:ring-0 cursor-pointer shrink-0" />
+          <button type="button" data-tpl-load="${tpl.id}" class="flex-1 flex items-center gap-2.5 text-left min-w-0">
+            <div class="w-8 h-8 rounded-lg bg-surface border border-border flex items-center justify-center shrink-0">
+              <i data-lucide="${tpl.icon}" class="w-4 h-4 ${tpl.color}"></i>
+            </div>
+            <div class="min-w-0 flex-1">
+              <div class="text-xs font-semibold text-zinc-100 truncate group-hover:text-emerald-400 transition-colors">${tpl.title}</div>
+              <div class="text-[11px] text-zinc-500">${tpl.category}</div>
+            </div>
+          </button>
+        `;
+        dom.templatesList.appendChild(card);
+      });
+
+      lucide.createIcons({ nodes: [dom.templatesList] });
+      updateDrawerBatchUI();
+    }
+
+    function updateDrawerBatchUI() {
+      const count = state.selectedTemplateIds.size;
+      if (count > 0) {
+        dom.drawerBatchBar.classList.remove('hidden');
+        dom.drawerSelectedCount.textContent = `${count} template${count > 1 ? 's' : ''} selected`;
+      } else {
+        dom.drawerBatchBar.classList.add('hidden');
+      }
+      dom.selectAllTemplatesBtn.textContent = count === TIKZ_TEMPLATES.length ? 'Deselect All' : 'Select All';
+    }
+
+    dom.templatesList.addEventListener('change', (e) => {
+      const id = e.target.getAttribute('data-tpl-check');
+      if (!id) return;
+      if (e.target.checked) {
+        state.selectedTemplateIds.add(id);
+      } else {
+        state.selectedTemplateIds.delete(id);
+      }
+      renderTemplatesDrawer();
+    });
+
+    dom.templatesList.addEventListener('click', (e) => {
+      const loadBtn = e.target.closest('[data-tpl-load]');
+      if (!loadBtn) return;
+      const id = loadBtn.getAttribute('data-tpl-load');
+      const tpl = TIKZ_TEMPLATES.find((t) => t.id === id);
+      if (tpl) {
+        state.currentDocId = null;
+        state.currentTitle = tpl.title;
+        dom.activeDocIndicator.textContent = tpl.title;
+        dom.tikzInput.value = tpl.code;
+        toggleDrawer(false);
+        compileInteractiveDiagram();
+        switchMobileTab('panel-preview');
+      }
+    });
+
+    dom.selectAllTemplatesBtn.addEventListener('click', () => {
+      if (state.selectedTemplateIds.size === TIKZ_TEMPLATES.length) {
+        state.selectedTemplateIds.clear();
+      } else {
+        TIKZ_TEMPLATES.forEach((t) => state.selectedTemplateIds.add(t.id));
+      }
+      renderTemplatesDrawer();
+    });
+
+    dom.clearTemplateSelectionBtn.addEventListener('click', () => {
+      state.selectedTemplateIds.clear();
+      renderTemplatesDrawer();
+    });
+
+    /**
+     * ============================================================================
+     * 9. INDEXEDDB SAVED LIBRARY UI & ACTIONS
+     * ============================================================================
+     */
+    async function refreshSavedLibrary() {
+      try {
+        state.savedDiagrams = await studioDB.getAllDiagrams();
+        const existingIds = new Set(state.savedDiagrams.map((d) => d.id));
+        for (const id of state.selectedSavedIds) {
+          if (!existingIds.has(id)) state.selectedSavedIds.delete(id);
+        }
+        renderSavedLibraryUI();
+      } catch (err) {
+        console.error('IndexedDB load error:', err);
+      }
+    }
+
+    function renderSavedLibraryUI() {
+      const items = state.savedDiagrams;
+      dom.savedCountBadge.textContent = items.length;
+      dom.mobileSavedPill.textContent = items.length;
+      dom.mobileSavedPill.classList.toggle('hidden', items.length === 0);
+
+      if (items.length === 0) {
+        dom.savedDiagramsList.innerHTML = `
+          <div class="h-full flex flex-col items-center justify-center text-center p-6 text-zinc-500 gap-2">
+            <i data-lucide="folder-open" class="w-8 h-8 text-zinc-600"></i>
+            <p class="text-xs font-medium text-zinc-400">No saved diagrams yet</p>
+            <p class="text-[11px] leading-relaxed">Click <strong>Save</strong> in the top bar to store compiled SVGs locally in IndexedDB.</p>
+          </div>`;
+        lucide.createIcons({ nodes: [dom.savedDiagramsList] });
+        updateSavedBatchUI();
+        return;
+      }
+
+      dom.savedDiagramsList.innerHTML = '';
+      items.forEach((item) => {
+        const isChecked = state.selectedSavedIds.has(item.id);
+        const dateStr = new Date(item.updatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+        const row = document.createElement('div');
+        row.className = `flex items-center gap-2.5 p-2.5 rounded-xl border transition-colors ${
+          isChecked
+            ? 'bg-emerald-950/25 border-emerald-500/60'
+            : 'bg-app border-border hover:border-zinc-700'
+        }`;
+
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.setAttribute('data-saved-check', item.id);
+        checkbox.checked = isChecked;
+        checkbox.ariaLabel = `Select ${item.title}`;
+        checkbox.className = 'w-4 h-4 rounded border-zinc-600 bg-surface text-emerald-500 focus:ring-0 cursor-pointer shrink-0';
+
+        const loadArea = document.createElement('div');
+        loadArea.setAttribute('data-saved-load', item.id);
+        loadArea.className = 'flex-1 flex items-center gap-2.5 min-w-0 cursor-pointer';
+
+        const thumbBox = document.createElement('div');
+        thumbBox.className = 'saved-thumb-box w-10 h-10 rounded-lg bg-slate-100 border border-border p-1 flex items-center justify-center overflow-hidden shrink-0';
+
+        const safeSvg = createSafeSvgThumbnail(item.svgMarkup);
+        if (safeSvg) {
+          thumbBox.appendChild(safeSvg);
+        } else {
+          thumbBox.innerHTML = '<i data-lucide="file-code" class="w-4 h-4 text-zinc-500"></i>';
+        }
+
+        const meta = document.createElement('div');
+        meta.className = 'min-w-0 flex-1';
+        meta.innerHTML = `
+          <div class="text-xs font-semibold text-zinc-100 truncate">${item.title}</div>
+          <div class="text-[10px] text-zinc-500 flex items-center gap-1.5 mt-0.5">
+            <span>${dateStr}</span>
+            <span>•</span>
+            <span class="${item.svgMarkup ? 'text-emerald-400/90' : 'text-amber-400/90'}">${item.svgMarkup ? 'SVG Ready' : 'Source Only'}</span>
+          </div>
+        `;
+
+        loadArea.append(thumbBox, meta);
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.setAttribute('data-saved-del', item.id);
+        delBtn.title = 'Delete diagram';
+        delBtn.className = 'p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-elevated transition-colors shrink-0';
+        delBtn.innerHTML = '<i data-lucide="trash-2" class="w-4 h-4"></i>';
+
+        row.append(checkbox, loadArea, delBtn);
+        dom.savedDiagramsList.appendChild(row);
+      });
+
+      lucide.createIcons({ nodes: [dom.savedDiagramsList] });
+      updateSavedBatchUI();
+    }
+
+    function updateSavedBatchUI() {
+      const count = state.selectedSavedIds.size;
+      if (count > 0) {
+        dom.savedBatchBar.classList.remove('hidden');
+        dom.savedSelectedCount.textContent = `${count} stored item${count > 1 ? 's' : ''} selected`;
+      } else {
+        dom.savedBatchBar.classList.add('hidden');
+      }
+      dom.selectAllSavedBtn.textContent = (state.savedDiagrams.length > 0 && count === state.savedDiagrams.length)
+        ? 'Deselect All'
+        : 'Select All';
+    }
+
+    dom.savedDiagramsList.addEventListener('change', (e) => {
+      const id = e.target.getAttribute('data-saved-check');
+      if (!id) return;
+      if (e.target.checked) {
+        state.selectedSavedIds.add(id);
+      } else {
+        state.selectedSavedIds.delete(id);
+      }
+      renderSavedLibraryUI();
+    });
+
+    dom.savedDiagramsList.addEventListener('click', async (e) => {
+      const delBtn = e.target.closest('[data-saved-del]');
+      if (delBtn) {
+        const id = delBtn.getAttribute('data-saved-del');
+        await studioDB.deleteDiagram(id);
+        state.selectedSavedIds.delete(id);
+        await refreshSavedLibrary();
+        showToast('Diagram removed from IndexedDB.', 'info');
+        return;
+      }
+
+      const loadArea = e.target.closest('[data-saved-load]');
+      if (loadArea) {
+        const id = loadArea.getAttribute('data-saved-load');
+        const item = state.savedDiagrams.find((d) => d.id === id);
+        if (item) {
+          state.currentDocId = item.id;
+          state.currentTitle = item.title;
+          dom.activeDocIndicator.textContent = item.title;
+          dom.tikzInput.value = item.tikzCode;
+          if (item.svgMarkup) {
+            applyCompiledSvgToParent(item.svgMarkup);
+          } else {
+            compileInteractiveDiagram();
+          }
+          switchMobileTab('panel-preview');
+          showToast(`Loaded "${item.title}"`, 'success');
+        }
+      }
+    });
+
+    dom.selectAllSavedBtn.addEventListener('click', () => {
+      if (state.savedDiagrams.length === 0) return;
+      if (state.selectedSavedIds.size === state.savedDiagrams.length) {
+        state.selectedSavedIds.clear();
+      } else {
+        state.savedDiagrams.forEach((d) => state.selectedSavedIds.add(d.id));
+      }
+      renderSavedLibraryUI();
+    });
+
+    dom.clearSavedSelectionBtn.addEventListener('click', () => {
+      state.selectedSavedIds.clear();
+      renderSavedLibraryUI();
+    });
+
+    dom.batchDeleteSavedBtn.addEventListener('click', async () => {
+      const ids = Array.from(state.selectedSavedIds);
+      for (const id of ids) {
+        await studioDB.deleteDiagram(id);
+      }
+      state.selectedSavedIds.clear();
+      await refreshSavedLibrary();
+      showToast(`Deleted ${ids.length} diagram(s).`, 'info');
+    });
+
+    // Save Modal Handlers
+    function openSaveModal() {
+      dom.diagramTitleInput.value = state.currentTitle || 'Untitled Diagram';
+      dom.saveModalSvgStatus.textContent = state.latestSvgMarkup ? 'Compiled SVG Ready' : 'Not Compiled Yet';
+      dom.saveModalSvgStatus.className = state.latestSvgMarkup ? 'font-medium text-emerald-400' : 'font-medium text-amber-400';
+      dom.saveModal.classList.remove('hidden');
+      dom.saveModal.classList.add('flex');
+      dom.diagramTitleInput.focus();
+    }
+
+    function closeSaveModal() {
+      dom.saveModal.classList.add('hidden');
+      dom.saveModal.classList.remove('flex');
+    }
+
+    dom.openSaveModalBtn.addEventListener('click', openSaveModal);
+    dom.closeSaveModalBtn.addEventListener('click', closeSaveModal);
+    dom.cancelSaveBtn.addEventListener('click', closeSaveModal);
+
+    dom.confirmSaveBtn.addEventListener('click', async () => {
+      const title = dom.diagramTitleInput.value.trim() || 'Untitled Diagram';
+      const tikzCode = dom.tikzInput.value.trim();
+      if (!tikzCode) {
+        showToast('Cannot save empty TikZ code.', 'error');
+        return;
+      }
+
+      const saved = await studioDB.saveDiagram({
+        id: state.currentDocId,
+        title,
+        tikzCode,
+        svgMarkup: state.latestSvgMarkup
+      });
+
+      state.currentDocId = saved.id;
+      state.currentTitle = saved.title;
+      dom.activeDocIndicator.textContent = saved.title;
+      closeSaveModal();
+      await refreshSavedLibrary();
+      showToast(`Saved "${saved.title}" to IndexedDB!`, 'success');
+    });
+
+    /**
+     * ============================================================================
+     * 10. BATCH COMPILATION & EXPORT ENGINE (DIRECTORY PICKER & JSZIP FALLBACK)
+     * ============================================================================
+     */
+    function openBatchModal(mode) {
+      state.batchMode = mode;
+      const count = mode === 'templates' ? state.selectedTemplateIds.size : state.selectedSavedIds.size;
+      if (count === 0) return;
+
+      dom.batchModalTitle.textContent = mode === 'templates'
+        ? `Batch Compile & Export (${count} Templates)`
+        : `Batch Export (${count} Stored Outputs)`;
+
+      dom.batchModalSummary.textContent = mode === 'templates'
+        ? 'Selected TikZ templates will be sequentially compiled via rod2ik/TikZJax and exported as standalone SVG files.'
+        : 'Selected IndexedDB diagrams will be exported directly with their stored SVG outputs.';
+
+      dom.batchSaveToDbRow.classList.toggle('hidden', mode !== 'templates');
+
+      const supportsDirPicker = typeof window.showDirectoryPicker === 'function';
+      dom.exportDirPickerBtn.disabled = !supportsDirPicker;
+      if (!supportsDirPicker) {
+        dom.exportDirPickerBtn.classList.add('opacity-50', 'cursor-not-allowed');
+        dom.exportDirPickerBtn.title = 'Directory Picker not supported in this browser; use Download .ZIP';
+      } else {
+        dom.exportDirPickerBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+      }
+
+      dom.batchProgressArea.classList.add('hidden');
+      dom.batchActionsFooter.classList.remove('hidden');
+      dom.batchModal.classList.remove('hidden');
+      dom.batchModal.classList.add('flex');
+    }
+
+    function closeBatchModal() {
+      if (state.isBatchRunning) return;
+      dom.batchModal.classList.add('hidden');
+      dom.batchModal.classList.remove('flex');
+    }
+
+    dom.batchExportTemplatesBtn.addEventListener('click', () => {
+      toggleDrawer(false);
+      openBatchModal('templates');
+    });
+
+    dom.batchExportSavedBtn.addEventListener('click', () => {
+      openBatchModal('saved');
+    });
+
+    dom.closeBatchModalBtn.addEventListener('click', closeBatchModal);
+
+    async function collectBatchArtifacts() {
+      const includeTex = dom.batchIncludeTex.checked;
+      const saveTemplatesToDb = dom.batchMode === 'templates' && dom.batchSaveToDb.checked;
+
+      const queue = state.batchMode === 'templates'
+        ? TIKZ_TEMPLATES.filter((t) => state.selectedTemplateIds.has(t.id)).map((t) => ({
+            title: t.title,
+            tikzCode: t.code,
+            svgMarkup: null
+          }))
+        : state.savedDiagrams.filter((d) => state.selectedSavedIds.has(d.id)).map((d) => ({
+            title: d.title,
+            tikzCode: d.tikzCode,
+            svgMarkup: d.svgMarkup
+          }));
+
+      const artifacts = [];
+      const usedNames = new Set();
+
+      dom.batchProgressArea.classList.remove('hidden');
+      dom.batchActionsFooter.classList.add('hidden');
+
+      for (let i = 0; i < queue.length; i++) {
+        const item = queue[i];
+        const pct = Math.round((i / queue.length) * 100);
+        dom.batchProgressLabel.textContent = item.svgMarkup
+          ? `Preparing "${item.title}"...`
+          : `Compiling "${item.title}" (${i + 1}/${queue.length})...`;
+        dom.batchProgressPercent.textContent = `${pct}%`;
+        dom.batchProgressBar.style.width = `${pct}%`;
+
+        let svg = item.svgMarkup;
+        if (!svg) {
+          try {
+            svg = await compileTikzInBackground(item.tikzCode);
+            if (saveTemplatesToDb) {
+              await studioDB.saveDiagram({
+                title: item.title,
+                tikzCode: item.tikzCode,
+                svgMarkup: svg
+              });
+            }
+          } catch (err) {
+            console.warn(`Failed to compile ${item.title}:`, err);
+            continue;
+          }
+        }
+
+        let baseName = slugifyFilename(item.title);
+        let counter = 2;
+        while (usedNames.has(baseName)) {
+          baseName = `${slugifyFilename(item.title)}-${counter++}`;
+        }
+        usedNames.add(baseName);
+
+        artifacts.push({
+          svgFilename: `${baseName}.svg`,
+          svgContent: svg,
+          texFilename: includeTex ? `${baseName}.tex` : null,
+          texContent: includeTex ? item.tikzCode : null
+        });
+      }
+
+      dom.batchProgressLabel.textContent = 'Finalizing export package...';
+      dom.batchProgressPercent.textContent = '100%';
+      dom.batchProgressBar.style.width = '100%';
+
+      if (saveTemplatesToDb) {
+        await refreshSavedLibrary();
+      }
+
+      return artifacts;
+    }
+
+    dom.exportDirPickerBtn.addEventListener('click', async () => {
+      if (state.isBatchRunning) return;
+      try {
+        const dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+        state.isBatchRunning = true;
+
+        const artifacts = await collectBatchArtifacts();
+        for (const art of artifacts) {
+          const svgFileHandle = await dirHandle.getFileHandle(art.svgFilename, { create: true });
+          const svgWritable = await svgFileHandle.createWritable();
+          await svgWritable.write(art.svgContent);
+          await svgWritable.close();
+
+          if (art.texFilename && art.texContent) {
+            const texFileHandle = await dirHandle.getFileHandle(art.texFilename, { create: true });
+            const texWritable = await texFileHandle.createWritable();
+            await texWritable.write(art.texContent);
+            await texWritable.close();
+          }
+        }
+
+        state.isBatchRunning = false;
+        closeBatchModal();
+        showToast(`Saved ${artifacts.length} diagram(s) to "${dirHandle.name}"!`, 'success');
+      } catch (err) {
+        state.isBatchRunning = false;
+        dom.batchActionsFooter.classList.remove('hidden');
+        if (err.name !== 'AbortError') {
+          showToast('Folder export failed. Try Download .ZIP instead.', 'error');
+        }
+      }
+    });
+
+    dom.exportZipBtn.addEventListener('click', async () => {
+      if (state.isBatchRunning) return;
+      state.isBatchRunning = true;
+
+      try {
+        const artifacts = await collectBatchArtifacts();
+        if (artifacts.length === 0) {
+          throw new Error('No diagrams compiled successfully.');
+        }
+
+        const zip = new JSZip();
+        for (const art of artifacts) {
+          zip.file(art.svgFilename, art.svgContent);
+          if (art.texFilename && art.texContent) {
+            zip.file(art.texFilename, art.texContent);
+          }
+        }
+
+        const zipBlob = await zip.generateAsync({ type: 'blob' });
+        const timestamp = new Date().toISOString().slice(0, 10);
+        triggerBlobDownload(zipBlob, `tikz-svg-batch-${timestamp}.zip`);
+
+        state.isBatchRunning = false;
+        closeBatchModal();
+        showToast(`Exported ${artifacts.length} diagram(s) in .ZIP archive!`, 'success');
+      } catch (err) {
+        state.isBatchRunning = false;
+        dom.batchActionsFooter.classList.remove('hidden');
+        showToast(err.message || 'Batch export failed.', 'error');
+      }
+    });
+
+    /**
+     * ============================================================================
+     * 11. MOBILE NAVIGATION & EVENT WIRING
+     * ============================================================================
+     */
+    function switchMobileTab(targetPanelId) {
+      dom.mobileNavBtns.forEach((btn) => {
+        const isTarget = btn.getAttribute('data-tab') === targetPanelId;
+        btn.classList.toggle('text-emerald-400', isTarget);
+        btn.classList.toggle('text-zinc-400', !isTarget);
+      });
+
+      dom.viewPanels.forEach((panel) => {
+        if (panel.id === targetPanelId) {
+          panel.classList.remove('hidden');
+          panel.classList.add('flex');
+        } else {
+          panel.classList.add('hidden');
+          panel.classList.remove('flex');
+        }
+      });
+
+      if (targetPanelId === 'panel-preview') {
+        dom.mobilePreviewDot.classList.add('hidden');
+      }
+    }
+
+    dom.mobileNavBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.getAttribute('data-tab');
+        if (target) switchMobileTab(target);
+      });
+    });
+
+    dom.renderBtn.addEventListener('click', () => {
+      compileInteractiveDiagram();
+      if (window.innerWidth < 768) {
+        switchMobileTab('panel-preview');
+      }
+    });
+
+    dom.clearEditorBtn.addEventListener('click', () => {
+      dom.tikzInput.value = '';
+      state.currentDocId = null;
+      state.currentTitle = 'Untitled Diagram';
+      dom.activeDocIndicator.textContent = 'Untitled Diagram';
+      dom.tikzInput.focus();
+    });
+
+    dom.copySvgBtn.addEventListener('click', () => {
+      if (state.latestSvgMarkup) {
+        copyTextToClipboard(state.latestSvgMarkup);
+      }
+    });
+
+    dom.tikzInput.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        compileInteractiveDiagram();
+      }
+    });
+
+    window.addEventListener('DOMContentLoaded', async () => {
+      lucide.createIcons();
+      renderTemplatesDrawer();
+      await refreshSavedLibrary();
+      compileInteractiveDiagram();
+    });
   </script>
-
-  <!-- Option 2: Using a <pre class="tikz"> block (no \begin{document} needed) -->
-  <pre class="tikz" data-tex-packages="circuitikz">
-    \begin{circuitikz}[european]
-      \draw (0,0) node[ground]{} to[V, l=$V_{in}$] (0,2)
-                  to[R, l=$R$] (2.5,2)
-                  to[L, l=$L$] (2.5,0) node[ground]{};
-    \end{circuitikz}
-  </pre>
-
 </body>
 </html>
