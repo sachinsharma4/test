@@ -283,19 +283,23 @@
         </div>
       </div>
 
-      <!-- Quick Package Insertion Chips -->
-      <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5 px-0.5 shrink-0" aria-label="Insert LaTeX Packages">
-        <span class="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold shrink-0">+Pkg:</span>
+      <!-- Quick Package & TikZ Library Selection Chips -->
+      <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5 px-0.5 shrink-0" aria-label="Select LaTeX Packages and TikZ Libraries">
+        <span class="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold shrink-0">Pkg:</span>
         <button type="button" data-pkg="circuitikz" class="pkg-chip px-2 py-0.5 rounded-md bg-surface hover:bg-elevated border border-border text-[11px] font-mono text-zinc-300 shrink-0 transition-colors">circuitikz</button>
         <button type="button" data-pkg="pgfplots" class="pkg-chip px-2 py-0.5 rounded-md bg-surface hover:bg-elevated border border-border text-[11px] font-mono text-zinc-300 shrink-0 transition-colors">pgfplots</button>
         <button type="button" data-pkg="chemfig" class="pkg-chip px-2 py-0.5 rounded-md bg-surface hover:bg-elevated border border-border text-[11px] font-mono text-zinc-300 shrink-0 transition-colors">chemfig</button>
         <button type="button" data-pkg="tikz-cd" class="pkg-chip px-2 py-0.5 rounded-md bg-surface hover:bg-elevated border border-border text-[11px] font-mono text-zinc-300 shrink-0 transition-colors">tikz-cd</button>
         <button type="button" data-pkg="tkz-tab" class="pkg-chip px-2 py-0.5 rounded-md bg-surface hover:bg-elevated border border-border text-[11px] font-mono text-zinc-300 shrink-0 transition-colors">tkz-tab</button>
         <button type="button" data-pkg="amsmath" class="pkg-chip px-2 py-0.5 rounded-md bg-surface hover:bg-elevated border border-border text-[11px] font-mono text-zinc-300 shrink-0 transition-colors">amsmath</button>
-        <button type="button" data-pkg="tikz-3dplot" class="pkg-chip px-2 py-0.5 rounded-md bg-surface hover:bg-elevated border border-border text-[11px] font-mono text-zinc-300 shrink-0 transition-colors">tikz-3dplot</button>
+        <span class="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold shrink-0 ml-1">Lib:</span>
+        <button type="button" data-lib="arrows.meta" class="lib-chip px-2 py-0.5 rounded-md bg-surface hover:bg-elevated border border-border text-[11px] font-mono text-zinc-300 shrink-0 transition-colors">arrows.meta</button>
+        <button type="button" data-lib="positioning" class="lib-chip px-2 py-0.5 rounded-md bg-surface hover:bg-elevated border border-border text-[11px] font-mono text-zinc-300 shrink-0 transition-colors">positioning</button>
+        <button type="button" data-lib="calc" class="lib-chip px-2 py-0.5 rounded-md bg-surface hover:bg-elevated border border-border text-[11px] font-mono text-zinc-300 shrink-0 transition-colors">calc</button>
+        <button type="button" data-lib="fit" class="lib-chip px-2 py-0.5 rounded-md bg-surface hover:bg-elevated border border-border text-[11px] font-mono text-zinc-300 shrink-0 transition-colors">fit</button>
       </div>
 
-      <textarea id="tikz-input" spellcheck="false" placeholder="Enter \usepackage{...} and \begin{tikzpicture} ... \end{tikzpicture} code here..." class="flex-1 w-full bg-surface text-zinc-100 border border-border focus:border-blue-500 focus:outline-none rounded-xl p-3.5 font-mono text-[13px] sm:text-sm leading-relaxed resize-none shadow-inner">\begin{tikzpicture}
+      <textarea id="tikz-input" spellcheck="false" placeholder="Enter \usepackage{...}, \usetikzlibrary{...}, and \begin{tikzpicture} ... \end{tikzpicture} code here..." class="flex-1 w-full bg-surface text-zinc-100 border border-border focus:border-blue-500 focus:outline-none rounded-xl p-3.5 font-mono text-[13px] sm:text-sm leading-relaxed resize-none shadow-inner">\begin{tikzpicture}
   \draw[thick, fill=blue!15] (0,0) circle (1.2cm);
   \draw[->, thick] (-1.8,0) -- (1.8,0) node[right] {$x$};
   \draw[->, thick] (0,-1.8) -- (0,1.8) node[above] {$y$};
@@ -399,7 +403,7 @@
 
   </main>
 
-  <!-- Mobile Bottom Navigation Bar (< 768px) - Templates button removed -->
+  <!-- Mobile Bottom Navigation Bar (< 768px) -->
   <nav aria-label="Mobile Navigation" class="md:hidden h-16 bg-surface border-t border-border grid grid-cols-3 shrink-0 z-20 pb-[env(safe-area-inset-bottom)]">
     <button data-tab="panel-editor" class="mobile-nav-btn active flex flex-col items-center justify-center gap-1 text-emerald-400 transition-colors">
       <i data-lucide="code-2" class="w-5 h-5"></i>
@@ -613,6 +617,8 @@
       savedDiagrams: [],
       selectedTemplateIds: new Set(),
       selectedSavedIds: new Set(),
+      selectedPackages: new Set(),
+      selectedLibraries: new Set(),
       batchMode: null,
       isBatchRunning: false,
       activeCompileJob: null
@@ -758,9 +764,6 @@
       return num * (factors[unit] || 1);
     }
 
-    /**
-     * Produces a safe, aspect-ratio-preserving SVG node for the Saved Library box
-     */
     function createSafeSvgThumbnail(svgMarkup) {
       if (!svgMarkup) return null;
       try {
@@ -771,7 +774,6 @@
           return null;
         }
 
-        // Remove unsafe elements/attributes
         svg.querySelectorAll('script').forEach((el) => el.remove());
         svg.querySelectorAll('*').forEach((el) => {
           Array.from(el.attributes).forEach((attr) => {
@@ -781,7 +783,6 @@
           });
         });
 
-        // Ensure viewBox exists so thumbnails scale cleanly inside small boxes
         if (!svg.getAttribute('viewBox')) {
           const w = parseNumericLength(svg.getAttribute('width'));
           const h = parseNumericLength(svg.getAttribute('height'));
@@ -804,47 +805,74 @@
       }
     }
 
+    function escapeAttr(val) {
+      return String(val)
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    }
+
     /**
-     * Normalizes TikZ / LaTeX source so packages (\usepackage, \usetikzlibrary,
-     * \pgfplotsset) and custom environments (tikzpicture, circuitikz, tikzcd, chemfig)
-     * compile cleanly inside @rod2ik/tikzjax.
+     * Extracts pasted/selected packages, TikZ libraries, and extra preamble lines
+     * so they map directly to data-tex-packages, data-tikz-libraries, and
+     * data-add-to-preamble on the <script type="text/tikz"> element.
      */
-    function prepareTikzSourceForRod2ik(rawCode) {
-      const trimmed = rawCode.trim();
-      const hasBeginDoc = /\\begin\{document\}/i.test(trimmed);
-      const hasEndDoc = /\\end\{document\}/i.test(trimmed);
-
-      if (hasBeginDoc && hasEndDoc) {
-        return trimmed;
-      }
-
-      const lines = trimmed.split('\n');
-      const preambleLines = [];
+    function extractTikzAttributesAndBody(rawCode, extraPackages = [], extraLibraries = []) {
+      const packages = new Set(extraPackages);
+      const libraries = new Set(extraLibraries);
+      const preambleExtras = [];
       const bodyLines = [];
 
-      for (const line of lines) {
-        const s = line.trim();
-        if (
-          s.startsWith('\\usepackage') ||
-          s.startsWith('\\usetikzlibrary') ||
-          s.startsWith('\\pgfplotsset') ||
-          s.startsWith('\\tikzset') ||
-          s.startsWith('\\newcommand') ||
-          s.startsWith('\\renewcommand') ||
-          s.startsWith('\\DeclareMathOperator')
-        ) {
-          preambleLines.push(line);
-        } else {
+      const cleaned = rawCode
+        .replace(/\\begin\{document\}/gi, '')
+        .replace(/\\end\{document\}/gi, '');
+
+      for (const line of cleaned.split('\n')) {
+        const trimmed = line.trim();
+        if (!trimmed) {
           bodyLines.push(line);
+          continue;
         }
+
+        const pkgMatch = trimmed.match(/^\\usepackage(?:\[[^\]]*\])?\{([^}]+)\}\s*$/);
+        if (pkgMatch) {
+          pkgMatch[1].split(',').forEach((p) => {
+            const name = p.trim();
+            if (name) packages.add(name);
+          });
+          continue;
+        }
+
+        const libMatch = trimmed.match(/^\\usetikzlibrary(?:\[[^\]]*\])?\{([^}]+)\}\s*$/);
+        if (libMatch) {
+          libMatch[1].split(',').forEach((l) => {
+            const name = l.trim();
+            if (name) libraries.add(name);
+          });
+          continue;
+        }
+
+        if (
+          trimmed.startsWith('\\pgfplotsset') ||
+          trimmed.startsWith('\\tikzset') ||
+          trimmed.startsWith('\\newcommand') ||
+          trimmed.startsWith('\\renewcommand') ||
+          trimmed.startsWith('\\DeclareMathOperator')
+        ) {
+          preambleExtras.push(trimmed);
+          continue;
+        }
+
+        bodyLines.push(line);
       }
 
-      const bodyText = bodyLines.join('\n').trim();
-      if (preambleLines.length > 0) {
-        return `${preambleLines.join('\n')}\n\\begin{document}\n${bodyText}\n\\end{document}`;
-      }
-
-      return bodyText;
+      return {
+        texPackages: Array.from(packages).join(','),
+        tikzLibraries: Array.from(libraries).join(','),
+        addToPreamble: preambleExtras.join('\n'),
+        body: bodyLines.join('\n').trim()
+      };
     }
 
     /**
@@ -853,8 +881,19 @@
      * ============================================================================
      */
     function buildSandboxSrcdoc(tikzCode, jobId) {
-      const normalized = prepareTikzSourceForRod2ik(tikzCode);
-      const safeTikz = normalized.replace(/<\/script>/gi, '<\\/script>');
+      const { texPackages, tikzLibraries, addToPreamble, body } = extractTikzAttributesAndBody(
+        tikzCode,
+        state.selectedPackages,
+        state.selectedLibraries
+      );
+      const safeBody = body.replace(/<\/script>/gi, '<\\/script>');
+
+      const attrLines = [];
+      if (texPackages) attrLines.push(`data-tex-packages="${escapeAttr(texPackages)}"`);
+      if (tikzLibraries) attrLines.push(`data-tikz-libraries="${escapeAttr(tikzLibraries)}"`);
+      if (addToPreamble) attrLines.push(`data-add-to-preamble="${escapeAttr(addToPreamble)}"`);
+      const scriptAttrs = attrLines.length ? ` ${attrLines.join(' ')}` : '';
+
       return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -884,8 +923,8 @@
 </head>
 <body>
   <div id="tikz-root">
-    <script type="text/tikz">
-${safeTikz}
+    <script id="tikz-source-script" type="text/tikz"${scriptAttrs}>
+${safeBody}
     <\/script>
   </div>
   <script>
@@ -996,28 +1035,72 @@ ${safeTikz}
 
     /**
      * ============================================================================
-     * 6. PACKAGE INSERTION CHIPS & ZOOM CONTROLS
+     * 6. PACKAGE & LIBRARY SELECTION CHIPS AND ZOOM CONTROLS
      * ============================================================================
      */
+    function syncChipStyles() {
+      document.querySelectorAll('.pkg-chip').forEach((btn) => {
+        const pkg = btn.getAttribute('data-pkg');
+        const active = state.selectedPackages.has(pkg);
+        btn.classList.toggle('bg-blue-600/25', active);
+        btn.classList.toggle('border-blue-500', active);
+        btn.classList.toggle('text-blue-200', active);
+      });
+
+      document.querySelectorAll('.lib-chip').forEach((btn) => {
+        const lib = btn.getAttribute('data-lib');
+        const active = state.selectedLibraries.has(lib);
+        btn.classList.toggle('bg-emerald-600/25', active);
+        btn.classList.toggle('border-emerald-500', active);
+        btn.classList.toggle('text-emerald-200', active);
+      });
+    }
+
+    function syncChipsFromText(text) {
+      state.selectedPackages.clear();
+      state.selectedLibraries.clear();
+      const parsed = extractTikzAttributesAndBody(text);
+      if (parsed.texPackages) {
+        parsed.texPackages.split(',').forEach((p) => p && state.selectedPackages.add(p));
+      }
+      if (parsed.tikzLibraries) {
+        parsed.tikzLibraries.split(',').forEach((l) => l && state.selectedLibraries.add(l));
+      }
+      syncChipStyles();
+    }
+
     document.querySelectorAll('.pkg-chip').forEach((btn) => {
       btn.addEventListener('click', () => {
         const pkg = btn.getAttribute('data-pkg');
         if (!pkg) return;
-        const pkgLine = `\\usepackage{${pkg}}`;
-        const current = dom.tikzInput.value;
-
-        if (current.includes(pkgLine)) {
-          showToast(`${pkgLine} is already included.`, 'info');
-          return;
-        }
-
-        if (/\\begin\{document\}/i.test(current)) {
-          dom.tikzInput.value = current.replace(/\\begin\{document\}/i, `${pkgLine}\n\\begin{document}`);
+        if (state.selectedPackages.has(pkg)) {
+          state.selectedPackages.delete(pkg);
+          showToast(`Deselected package "${pkg}"`, 'info');
         } else {
-          dom.tikzInput.value = `${pkgLine}\n${current}`;
+          state.selectedPackages.add(pkg);
+          showToast(`Selected package "${pkg}" (data-tex-packages)`, 'success');
         }
-        showToast(`Added ${pkgLine}`, 'success');
+        syncChipStyles();
       });
+    });
+
+    document.querySelectorAll('.lib-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const lib = btn.getAttribute('data-lib');
+        if (!lib) return;
+        if (state.selectedLibraries.has(lib)) {
+          state.selectedLibraries.delete(lib);
+          showToast(`Deselected library "${lib}"`, 'info');
+        } else {
+          state.selectedLibraries.add(lib);
+          showToast(`Selected library "${lib}" (data-tikz-libraries)`, 'success');
+        }
+        syncChipStyles();
+      });
+    });
+
+    dom.tikzInput.addEventListener('input', () => {
+      syncChipsFromText(dom.tikzInput.value);
     });
 
     function applyZoomTransform() {
@@ -1179,6 +1262,7 @@ ${safeTikz}
         state.currentTitle = tpl.title;
         dom.activeDocIndicator.textContent = tpl.title;
         dom.tikzInput.value = tpl.code;
+        syncChipsFromText(tpl.code);
         toggleDrawer(false);
         compileInteractiveDiagram();
         switchMobileTab('panel-preview');
@@ -1339,6 +1423,7 @@ ${safeTikz}
           state.currentTitle = item.title;
           dom.activeDocIndicator.textContent = item.title;
           dom.tikzInput.value = item.tikzCode;
+          syncChipsFromText(item.tikzCode);
           if (item.svgMarkup) {
             applyCompiledSvgToParent(item.svgMarkup);
           } else {
@@ -1651,6 +1736,9 @@ ${safeTikz}
 
     dom.clearEditorBtn.addEventListener('click', () => {
       dom.tikzInput.value = '';
+      state.selectedPackages.clear();
+      state.selectedLibraries.clear();
+      syncChipStyles();
       state.currentDocId = null;
       state.currentTitle = 'Untitled Diagram';
       dom.activeDocIndicator.textContent = 'Untitled Diagram';
@@ -1673,6 +1761,7 @@ ${safeTikz}
     window.addEventListener('DOMContentLoaded', async () => {
       lucide.createIcons();
       renderTemplatesDrawer();
+      syncChipsFromText(dom.tikzInput.value);
       await refreshSavedLibrary();
       compileInteractiveDiagram();
     });
