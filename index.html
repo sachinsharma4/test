@@ -14,6 +14,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@rod2ik/tikzjax@1.6.0/dist/fonts.min.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/artisticat1/obsidian-tikzjax@main/styles.css" />
   <script>
     tailwind.config = {
       darkMode: 'class',
@@ -266,7 +267,7 @@
   <main class="flex-1 overflow-hidden flex flex-col md:flex-row md:p-3 md:gap-3 relative">
 
     <!-- PANEL 1: TikZ Code Editor -->
-    <section id="panel-editor" class="view-panel flex flex-col h-full w-full md:flex-1 p-3 md:p-0 gap-2 min-h-0">
+    <section id="panel-editor" class="view-panel flex md:flex flex-col h-full w-full md:flex-1 p-3 md:p-0 gap-2 min-h-0">
       <div class="flex items-center justify-between px-1 shrink-0">
         <div class="flex items-center gap-2 text-xs font-medium text-zinc-400">
           <i data-lucide="code-2" class="w-4 h-4 text-blue-400"></i>
@@ -299,6 +300,8 @@
         <button type="button" data-lib="calc" class="lib-chip px-2 py-0.5 rounded-md bg-surface hover:bg-elevated border border-border text-[11px] font-mono text-zinc-300 shrink-0 transition-colors">calc</button>
         <button type="button" data-lib="fit" class="lib-chip px-2 py-0.5 rounded-md bg-surface hover:bg-elevated border border-border text-[11px] font-mono text-zinc-300 shrink-0 transition-colors">fit</button>
       </div>
+
+      <div class="flex items-center gap-1.5 text-xs shrink-0 overflow-x-auto"><button type="button" id="undo-btn" title="Undo (Ctrl+Z)" class="px-2 py-1 rounded-md bg-surface border border-border text-zinc-300 hover:bg-elevated disabled:opacity-40 shrink-0">↶ Undo</button><button type="button" id="redo-btn" title="Redo (Ctrl+Y)" class="px-2 py-1 rounded-md bg-surface border border-border text-zinc-300 hover:bg-elevated disabled:opacity-40 shrink-0">↷ Redo</button><button type="button" id="beautify-btn" title="Beautify (Ctrl+Shift+F)" class="px-2 py-1 rounded-md bg-surface border border-border text-zinc-300 hover:bg-elevated disabled:opacity-40 shrink-0">Beautify</button><span class="flex-1"></span><button type="button" id="font-dec-btn" title="Smaller text" class="px-2 py-1 rounded-md bg-surface border border-border text-zinc-300 hover:bg-elevated disabled:opacity-40 shrink-0">A−</button><span id="font-size-label" class="font-mono text-zinc-400 shrink-0">14px</span><button type="button" id="font-inc-btn" title="Larger text" class="px-2 py-1 rounded-md bg-surface border border-border text-zinc-300 hover:bg-elevated disabled:opacity-40 shrink-0">A+</button></div>
 
       <textarea id="tikz-input" spellcheck="false" placeholder="Enter \usepackage{...}, \usetikzlibrary{...}, and \begin{tikzpicture} ... \end{tikzpicture} code here..." class="flex-1 w-full bg-surface text-zinc-100 border border-border focus:border-blue-500 focus:outline-none rounded-xl p-3.5 font-mono text-[13px] sm:text-sm leading-relaxed resize-none shadow-inner">\begin{tikzpicture}
   \draw[thick, fill=blue!15] (0,0) circle (1.2cm);
@@ -465,7 +468,7 @@
         icon: 'line-chart',
         color: 'text-emerald-400',
         code: `\\usepackage{pgfplots}
-\\pgfplotsset{compat=1.18}
+\\pgfplotsset{compat=1.16}
 \\begin{document}
 \\begin{tikzpicture}
   \\begin{axis}[
@@ -537,69 +540,66 @@
         this.db = null;
       }
 
-      async open() {
-        if (this.db) return this.db;
-        return new Promise((resolve, reject) => {
+      open() {
+        this.opening ||= new Promise((resolve, reject) => {
           const request = indexedDB.open(this.dbName, this.version);
-          request.onupgradeneeded = (event) => {
-            const db = event.target.result;
+          request.onupgradeneeded = () => {
+            const db = request.result;
             if (!db.objectStoreNames.contains(this.storeName)) {
-              const store = db.createObjectStore(this.storeName, { keyPath: 'id' });
-              store.createIndex('updatedAt', 'updatedAt', { unique: false });
+              db.createObjectStore(this.storeName, { keyPath: 'id' }).createIndex('updatedAt', 'updatedAt');
             }
           };
-          request.onsuccess = (event) => {
-            this.db = event.target.result;
-            resolve(this.db);
+          request.onsuccess = () => {
+            const db = request.result;
+            db.onversionchange = () => { db.close(); this.opening = null; };
+            db.onclose = () => { this.opening = null; };
+            resolve(db);
           };
-          request.onerror = (event) => reject(event.target.error);
+          request.onerror = () => reject(request.error);
+        }).catch((err) => { this.opening = null; throw err; });
+        return this.opening;
+      }
+
+      async run(mode, work) {
+        const db = await this.open();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(this.storeName, mode);
+          let result;
+          tx.oncomplete = () => resolve(result);
+          tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+          work(tx.objectStore(this.storeName), (value) => { result = value; });
         });
       }
 
-      async saveDiagram(record) {
-        const db = await this.open();
-        return new Promise((resolve, reject) => {
-          const tx = db.transaction(this.storeName, 'readwrite');
-          const store = tx.objectStore(this.storeName);
+      saveDiagram(record) {
+        return this.run('readwrite', (store, done) => {
           const now = Date.now();
-          const item = {
-            id: record.id || `diag-${now}-${Math.random().toString(36).slice(2, 7)}`,
-            title: record.title || 'Untitled Diagram',
-            tikzCode: record.tikzCode || '',
-            svgMarkup: record.svgMarkup || '',
-            createdAt: record.createdAt || now,
-            updatedAt: now
+          const id = record.id || `diag-${now}-${Math.random().toString(36).slice(2, 7)}`;
+          const existing = store.get(id);
+          existing.onsuccess = () => {
+            const item = {
+              id,
+              title: record.title || 'Untitled Diagram',
+              tikzCode: record.tikzCode || '',
+              svgMarkup: record.svgMarkup || '',
+              createdAt: existing.result?.createdAt || now,
+              updatedAt: now
+            };
+            store.put(item);
+            done(item);
           };
-          const req = store.put(item);
-          req.onsuccess = () => resolve(item);
-          req.onerror = () => reject(req.error);
         });
       }
 
-      async getAllDiagrams() {
-        const db = await this.open();
-        return new Promise((resolve, reject) => {
-          const tx = db.transaction(this.storeName, 'readonly');
-          const store = tx.objectStore(this.storeName);
+      getAllDiagrams() {
+        return this.run('readonly', (store, done) => {
           const req = store.getAll();
-          req.onsuccess = () => {
-            const items = req.result || [];
-            items.sort((a, b) => b.updatedAt - a.updatedAt);
-            resolve(items);
-          };
-          req.onerror = () => reject(req.error);
+          req.onsuccess = () => done(req.result.sort((a, b) => b.updatedAt - a.updatedAt));
         });
       }
 
-      async deleteDiagram(id) {
-        const db = await this.open();
-        return new Promise((resolve, reject) => {
-          const tx = db.transaction(this.storeName, 'readwrite');
-          const store = tx.objectStore(this.storeName);
-          const req = store.delete(id);
-          req.onsuccess = () => resolve();
-          req.onerror = () => reject(req.error);
-        });
+      deleteMany(ids) {
+        return this.run('readwrite', (store) => ids.forEach((id) => store.delete(id)));
       }
     }
 
@@ -869,19 +869,41 @@
         jobId.startsWith('interactive') ? state.selectedPackages : [],
         jobId.startsWith('interactive') ? state.selectedLibraries : []
       );
-      const safeBody = body.replace(/<\/script>/gi, '<\\/script>');
+      const R2 = 'https://cdn.jsdelivr.net/npm/@rod2ik/tikzjax@1.6.0/dist/';
+      const OB = 'https://cdn.jsdelivr.net/gh/artisticat1/obsidian-tikzjax@main/';
+      const packages = packageJson ? JSON.parse(packageJson) : {};
+      const needs = [['circuitikz', /\\begin\{circuitikz\}/], ['tikz-cd', /\\begin\{tikzcd\}/], ['chemfig', /\\chemfig/], ['pgfplots', /\\begin\{(semilog[xy]|loglog)?axis\}/]];
+      needs.forEach(([name, pattern]) => { if (pattern.test(body) && !(name in packages)) packages[name] = ''; });
 
-      const attrLines = [];
-      if (packageJson) attrLines.push(`data-tex-packages="${escapeAttr(packageJson)}"`);
-      if (tikzLibraries) attrLines.push(`data-tikz-libraries="${escapeAttr(tikzLibraries)}"`);
-      if (addToPreamble) attrLines.push(`data-add-to-preamble="${escapeAttr(addToPreamble)}"`);
-      const scriptAttrs = attrLines.length ? ` ${attrLines.join(' ')}` : '';
+      // rod2ik is kept only for packages the other build does not ship
+      const useRod2ik = ['tkz-tab', 'physics', 'yquant', 'tikz-feynhand', 'pgf-spectra', 'kinematikz'].some((n) => n in packages);
+      const cssUrl = useRod2ik ? `${R2}fonts.min.css` : `${OB}styles.css`;
+      const engineUrl = useRod2ik ? `${R2}tikzjax.min.js` : `${OB}tikzjax.js`;
+
+      let source = body;
+      const attrLines = ['data-disable-cache="true"', 'data-show-console="true"'];
+      if (useRod2ik) {
+        attrLines.push(`data-tex-packages="${escapeAttr(JSON.stringify(packages))}"`);
+        if (tikzLibraries) attrLines.push(`data-tikz-libraries="${escapeAttr(tikzLibraries)}"`);
+        if (addToPreamble) attrLines.push(`data-add-to-preamble="${escapeAttr(addToPreamble)}"`);
+      } else {
+        source = [
+          ...Object.entries(packages).map(([n, o]) => `\\usepackage${o ? `[${o}]` : ''}{${n}}`),
+          tikzLibraries ? `\\usetikzlibrary{${tikzLibraries}}` : '',
+          addToPreamble,
+          '\\begin{document}',
+          body,
+          '\\end{document}'
+        ].join('\n').replace(/\u00a0/g, ' ').split('\n').map((l) => l.trim()).filter(Boolean).join('\n');
+      }
+      const safeBody = source.replace(/<\/script>/gi, '<\\/script>');
+      const scriptAttrs = ` ${attrLines.join(' ')}`;
 
       return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/@rod2ik/tikzjax@1.6.0/dist/fonts.min.css" />
+  <link rel="stylesheet" href="${cssUrl}" />
   <script>
     window.TikzJaxOptions = {
       renderTimeout: 45000,
@@ -889,7 +911,6 @@
       theme: { adaptiveColors: false, followSystemTheme: false, fallbackTheme: 'light' }
     };
   <\/script>
-  <script defer src="https://cdn.jsdelivr.net/npm/@rod2ik/tikzjax@1.6.0/dist/tikzjax.min.js"><\/script>
   <style>
     html, body {
       margin: 0;
@@ -918,7 +939,7 @@ ${safeBody}
     <\/script>
   </div>
   <script>
-    const send = (data) => window.parent.postMessage({ jobId: ${JSON.stringify(jobId)}, ...data }, '*');
+    const send = (data) => window.parent.postMessage({ jobId: ${JSON.stringify(jobId)}, cssUrl: '${cssUrl}', ...data }, '*');
     document.addEventListener('tikzjax-load-finished', (e) => {
       const svg = e.target.closest ? (e.target.closest('svg') || e.target.querySelector('svg')) : null;
       if (svg) send({ type: 'TIKZ_SVG_READY', svg: new XMLSerializer().serializeToString(svg) });
@@ -927,13 +948,14 @@ ${safeBody}
       if (document.querySelector('#tikz-root img')) send({ type: 'TIKZ_ERROR' });
     }).observe(document.getElementById('tikz-root'), { childList: true, subtree: true });
   <\/script>
+  <script src="${engineUrl}"><\/script>
 </body>
 </html>`;
     }
 
     window.addEventListener('message', async (event) => {
       if (event.source !== dom.compilerIframe.contentWindow) return;
-      const { type, jobId, svg } = event.data || {};
+      const { type, jobId, svg, cssUrl } = event.data || {};
       if (type !== 'TIKZ_SVG_READY' && type !== 'TIKZ_ERROR') return;
       const failed = type === 'TIKZ_ERROR';
       const job = state.activeCompileJob;
@@ -942,13 +964,13 @@ ${safeBody}
         clearTimeout(job.timer);
         state.activeCompileJob = null;
         if (failed) job.reject(new Error('TikZ compilation failed'));
-        else job.resolve(await embedFonts(svg));
+        else job.resolve(await embedFonts(svg, cssUrl));
         return;
       }
 
       if (jobId !== state.interactiveJobId) return;
       if (failed) return showCompileError();
-      const finalSvg = await embedFonts(svg);
+      const finalSvg = await embedFonts(svg, cssUrl);
       if (jobId === state.interactiveJobId) applyCompiledSvgToParent(finalSvg);
     });
 
@@ -962,13 +984,14 @@ ${safeBody}
     }
 
     // Put the TeX fonts inside the SVG so exports and thumbnails render correctly anywhere
-    let fontCssPromise;
+    const fontCssCache = new Map();
     const fontCache = new Map();
-    async function embedFonts(svg) {
+    async function embedFonts(svg, cssUrl) {
       try {
-        const cssUrl = 'https://cdn.jsdelivr.net/npm/@rod2ik/tikzjax@1.6.0/dist/fonts.min.css';
-        fontCssPromise ||= fetch(cssUrl).then((r) => { if (!r.ok) throw new Error('font css'); return r.text(); });
-        const rules = (await fontCssPromise).match(/@font-face\s*\{[^}]*\}/g) || [];
+        if (!fontCssCache.has(cssUrl)) {
+          fontCssCache.set(cssUrl, await fetch(cssUrl).then((r) => { if (!r.ok) throw new Error('font css'); return r.text(); }));
+        }
+        const rules = fontCssCache.get(cssUrl).match(/@font-face\s*\{[^}]*\}/g) || [];
         const used = rules.filter((rule) => {
           const name = rule.match(/font-family:\s*["']?([^;"'}]+)/)?.[1].trim();
           return name && new RegExp(`font-family(=|:)\\s*["']?${name}(?![\\w-])`).test(svg);
@@ -1017,6 +1040,7 @@ ${safeBody}
     }
 
     function compileInteractiveDiagram() {
+      if (state.isBatchRunning) return showToast('Wait for the batch export to finish.', 'info');
       const code = dom.tikzInput.value.trim();
       if (!code) {
         showToast('Enter TikZ code before rendering.', 'error');
@@ -1037,6 +1061,7 @@ ${safeBody}
 
       state.latestSvgMarkup = '';
       state.interactiveJobId = `interactive-${Date.now()}`;
+      state.svgSource = code;
       clearTimeout(state.interactiveTimer);
       state.interactiveTimer = setTimeout(showCompileError, 90000);
       dom.compilerIframe.srcdoc = buildSandboxSrcdoc(code, state.interactiveJobId);
@@ -1287,6 +1312,7 @@ ${safeBody}
         dom.activeDocIndicator.textContent = tpl.title;
         dom.tikzInput.value = tpl.code;
         syncChipsFromText(tpl.code);
+        editorHistory.reset();
         toggleDrawer(false);
         compileInteractiveDiagram();
         switchMobileTab('panel-preview');
@@ -1322,6 +1348,7 @@ ${safeBody}
         renderSavedLibraryUI();
       } catch (err) {
         console.error('IndexedDB load error:', err);
+        showToast('Could not read the saved library.', 'error');
       }
     }
 
@@ -1370,7 +1397,11 @@ ${safeBody}
 
         const safeSvg = createSafeSvgThumbnail(item.svgMarkup);
         if (safeSvg) {
-          thumbBox.appendChild(safeSvg);
+          const img = new Image();
+          img.alt = '';
+          img.className = 'w-full h-full object-contain';
+          img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(item.svgMarkup)}`;
+          thumbBox.appendChild(img);
         } else {
           thumbBox.innerHTML = '<i data-lucide="file-code" class="w-4 h-4 text-zinc-500"></i>';
         }
@@ -1378,7 +1409,7 @@ ${safeBody}
         const meta = document.createElement('div');
         meta.className = 'min-w-0 flex-1';
         meta.innerHTML = `
-          <div class="text-xs font-semibold text-zinc-100 truncate">${item.title}</div>
+          <div class="text-xs font-semibold text-zinc-100 truncate">${escapeAttr(item.title)}</div>
           <div class="text-[10px] text-zinc-500 flex items-center gap-1.5 mt-0.5">
             <span>${dateStr}</span>
             <span>•</span>
@@ -1430,11 +1461,7 @@ ${safeBody}
     dom.savedDiagramsList.addEventListener('click', async (e) => {
       const delBtn = e.target.closest('[data-saved-del]');
       if (delBtn) {
-        const id = delBtn.getAttribute('data-saved-del');
-        await studioDB.deleteDiagram(id);
-        state.selectedSavedIds.delete(id);
-        await refreshSavedLibrary();
-        showToast('Diagram removed from IndexedDB.', 'info');
+        await deleteSaved([delBtn.getAttribute('data-saved-del')]);
         return;
       }
 
@@ -1448,7 +1475,11 @@ ${safeBody}
           dom.activeDocIndicator.textContent = item.title;
           dom.tikzInput.value = item.tikzCode;
           syncChipsFromText(item.tikzCode);
+          editorHistory.reset();
+          clearTimeout(state.interactiveTimer);
+          state.interactiveJobId = null;
           if (item.svgMarkup) {
+            state.svgSource = item.tikzCode.trim();
             applyCompiledSvgToParent(item.svgMarkup);
           } else {
             compileInteractiveDiagram();
@@ -1474,15 +1505,20 @@ ${safeBody}
       renderSavedLibraryUI();
     });
 
-    dom.batchDeleteSavedBtn.addEventListener('click', async () => {
-      const ids = Array.from(state.selectedSavedIds);
-      for (const id of ids) {
-        await studioDB.deleteDiagram(id);
+    async function deleteSaved(ids) {
+      if (!ids.length || !confirm(`Delete ${ids.length} saved diagram(s)?`)) return;
+      try {
+        await studioDB.deleteMany(ids);
+        if (ids.includes(state.currentDocId)) state.currentDocId = null;
+        ids.forEach((id) => state.selectedSavedIds.delete(id));
+        await refreshSavedLibrary();
+        showToast(`Deleted ${ids.length} diagram(s).`, 'info');
+      } catch (err) {
+        showToast('Delete failed.', 'error');
       }
-      state.selectedSavedIds.clear();
-      await refreshSavedLibrary();
-      showToast(`Deleted ${ids.length} diagram(s).`, 'info');
-    });
+    }
+
+    dom.batchDeleteSavedBtn.addEventListener('click', () => deleteSaved(Array.from(state.selectedSavedIds)));
 
     // Save Modal Handlers
     function openSaveModal() {
@@ -1511,12 +1547,19 @@ ${safeBody}
         return;
       }
 
-      const saved = await studioDB.saveDiagram({
-        id: state.currentDocId,
-        title,
-        tikzCode,
-        svgMarkup: state.latestSvgMarkup
-      });
+      const existing = state.savedDiagrams.find((d) => d.id === state.currentDocId);
+      let saved;
+      try {
+        saved = await studioDB.saveDiagram({
+          id: existing && existing.title === title ? existing.id : null,
+          title,
+          tikzCode,
+          svgMarkup: state.svgSource === tikzCode ? state.latestSvgMarkup : ''
+        });
+      } catch (err) {
+        showToast('Save failed. Browser storage may be full or blocked.', 'error');
+        return;
+      }
 
       state.currentDocId = saved.id;
       state.currentTitle = saved.title;
@@ -1580,7 +1623,7 @@ ${safeBody}
 
     async function collectBatchArtifacts() {
       const includeTex = dom.batchIncludeTex.checked;
-      const saveTemplatesToDb = dom.batchMode === 'templates' && dom.batchSaveToDb.checked;
+      const saveTemplatesToDb = state.batchMode === 'templates' && dom.batchSaveToDb.checked;
 
       const queue = state.batchMode === 'templates'
         ? TIKZ_TEMPLATES.filter((t) => state.selectedTemplateIds.has(t.id)).map((t) => ({
@@ -1780,6 +1823,97 @@ ${safeBody}
         e.preventDefault();
         compileInteractiveDiagram();
       }
+    });
+
+    const editorHistory = (() => {
+      const el = dom.tikzInput;
+      const native = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+      let stack = [native.get.call(el)], index = 0, timer;
+      const buttons = () => {
+        document.getElementById('undo-btn').disabled = index === 0 && native.get.call(el) === stack[0];
+        document.getElementById('redo-btn').disabled = index >= stack.length - 1;
+      };
+      const record = () => {
+        clearTimeout(timer);
+        const value = native.get.call(el);
+        if (value !== stack[index]) {
+          stack = stack.slice(0, index + 1).concat(value).slice(-200);
+          index = stack.length - 1;
+        }
+        buttons();
+      };
+      const go = (step) => {
+        record();
+        index = Math.max(0, Math.min(stack.length - 1, index + step));
+        native.set.call(el, stack[index]);
+        syncChipsFromText(stack[index]);
+        buttons();
+      };
+      // record programmatic changes (clear, beautify) too
+      Object.defineProperty(el, 'value', {
+        get: () => native.get.call(el),
+        set: (v) => { record(); native.set.call(el, v); record(); }
+      });
+      el.addEventListener('input', () => {
+        clearTimeout(timer);
+        timer = setTimeout(record, 400);
+        document.getElementById('undo-btn').disabled = false;
+        document.getElementById('redo-btn').disabled = true;
+      });
+      el.addEventListener('beforeinput', (e) => {
+        if (e.inputType === 'historyUndo' || e.inputType === 'historyRedo') {
+          e.preventDefault();
+          go(e.inputType === 'historyUndo' ? -1 : 1);
+        }
+      });
+      buttons();
+      return {
+        undo: () => go(-1),
+        redo: () => go(1),
+        reset: () => { clearTimeout(timer); stack = [native.get.call(el)]; index = 0; buttons(); }
+      };
+    })();
+
+    function beautifyTikz(code) {
+      let depth = 0, inPath = false;
+      return code.split('\n').map((raw) => {
+        const line = raw.trim();
+        const bare = line.replace(/\\[\\{}%\[\]]/g, '').replace(/%.*$/, '').trim();
+        const count = (re) => (bare.match(re) || []).length;
+        const rest = bare.replace(/\\(begin|end)\{[^}]*\}/g, '');
+        const braces = (rest.match(/\{/g) || []).length - (rest.match(/\}/g) || []).length;
+        const net = count(/\\begin\{/g) - count(/\\end\{/g) + braces
+          + (bare.endsWith('[') ? 1 : 0) - (bare.startsWith(']') ? 1 : 0);
+        const leading = /^(\\end\{|\}|\])/.test(bare) ? 1 : 0;
+        if (/^\\(begin|end)\{/.test(bare)) inPath = false;
+        const level = Math.max(0, depth - leading) + (inPath ? 1 : 0);
+        depth = Math.max(0, depth + net);
+        if (/^\\(draw|fill|filldraw|path|node|clip|shade)\b/.test(bare) && !bare.endsWith(';')) inPath = true;
+        else if (bare.endsWith(';')) inPath = false;
+        return line ? '  '.repeat(level) + line : '';
+      }).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    }
+
+    const beautifyEditor = () => { dom.tikzInput.value = beautifyTikz(dom.tikzInput.value); };
+    let editorFont = 14;
+    const setEditorFont = (size) => {
+      editorFont = Math.max(10, Math.min(24, size));
+      dom.tikzInput.style.fontSize = `${editorFont}px`;
+      document.getElementById('font-size-label').textContent = `${editorFont}px`;
+    };
+    setEditorFont(editorFont);
+
+    [['undo-btn', editorHistory.undo], ['redo-btn', editorHistory.redo], ['beautify-btn', beautifyEditor],
+     ['font-dec-btn', () => setEditorFont(editorFont - 1)], ['font-inc-btn', () => setEditorFont(editorFont + 1)]]
+      .forEach(([id, action]) => document.getElementById(id).addEventListener('click', action));
+
+    dom.tikzInput.addEventListener('keydown', (e) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const key = e.key.toLowerCase();
+      const action = key === 'z' ? (e.shiftKey ? editorHistory.redo : editorHistory.undo)
+        : key === 'y' ? editorHistory.redo
+        : key === 'f' && e.shiftKey ? beautifyEditor : null;
+      if (action) { e.preventDefault(); action(); }
     });
 
     window.addEventListener('DOMContentLoaded', async () => {
